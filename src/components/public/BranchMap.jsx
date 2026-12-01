@@ -11,6 +11,7 @@ import {
   Minus,
   Crosshair,
   Recycle,
+  Star,
 } from 'lucide-react';
 
 function getStatusBadgeStyle(status) {
@@ -25,12 +26,12 @@ export default function BranchMap({
   selectedBranch,
   onSelectBranch,
   onClosePopup,
+  registeredBranchName = null,
 }) {
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
   const markersRef = useRef([]);
 
-  // Inisialisasi peta Leaflet sekali saja
   useEffect(() => {
     if (!mapContainerRef.current || mapInstanceRef.current) return;
 
@@ -45,7 +46,6 @@ export default function BranchMap({
       maxZoom: 19,
     }).addTo(map);
 
-    // Marker lokasi user (titik kuning sesuai Figma)
     const userIcon = L.divIcon({
       className: 'custom-leaflet-marker',
       html: `
@@ -58,7 +58,6 @@ export default function BranchMap({
     });
 
     L.marker([userLocation.lat, userLocation.lng], { icon: userIcon }).addTo(map);
-
     mapInstanceRef.current = map;
 
     return () => {
@@ -67,7 +66,6 @@ export default function BranchMap({
     };
   }, [userLocation.lat, userLocation.lng]);
 
-  // Render marker cabang setiap kali daftar / cabang terpilih berubah
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
@@ -77,12 +75,11 @@ export default function BranchMap({
 
     branches.forEach((branch) => {
       const isSelected = selectedBranch?.id === branch.id;
-      const bg =
-        isSelected
-          ? '#143622'
-          : branch.status === 'open' || branch.status === 'later'
-          ? '#2E7D47'
-          : '#6B7280';
+      const bg = isSelected
+        ? '#143622'
+        : branch.status === 'open' || branch.status === 'later'
+        ? '#2E7D47'
+        : '#6B7280';
 
       const icon = L.divIcon({
         className: 'custom-leaflet-marker',
@@ -117,7 +114,6 @@ export default function BranchMap({
     });
   }, [branches, selectedBranch, onSelectBranch]);
 
-  // Geser kamera peta halus saat cabang dipilih
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !selectedBranch) return;
@@ -128,11 +124,13 @@ export default function BranchMap({
     mapInstanceRef.current?.flyTo([userLocation.lat, userLocation.lng], 15, { duration: 0.5 });
   };
 
+  const isRegistered =
+    registeredBranchName && selectedBranch?.name === registeredBranchName;
+
   return (
     <div className="relative w-full h-full">
       <div ref={mapContainerRef} className="w-full h-full z-0" />
 
-      {/* Kartu Detail Cabang Melayang (sesuai desain U3) */}
       {selectedBranch && (
         <div className="absolute top-5 left-1/2 -translate-x-1/2 sm:left-8 sm:translate-x-0 z-[500] w-[calc(100%-2rem)] max-w-sm bg-white rounded-2xl shadow-xl border border-gray-100 p-5">
           <div className="flex items-start justify-between gap-3 mb-3">
@@ -144,13 +142,21 @@ export default function BranchMap({
                 <h3 className="font-bold text-gray-900 text-base leading-snug">
                   {selectedBranch.name}
                 </h3>
-                <span
-                  className={`inline-block mt-1 px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusBadgeStyle(
-                    selectedBranch.status
-                  )}`}
-                >
-                  {selectedBranch.statusLabel}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                  <span
+                    className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusBadgeStyle(
+                      selectedBranch.status
+                    )}`}
+                  >
+                    {selectedBranch.statusLabel}
+                  </span>
+                  {isRegistered && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200/80">
+                      <Star className="w-3 h-3" />
+                      Cabang kamu
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
             <button
@@ -199,7 +205,6 @@ export default function BranchMap({
         </div>
       )}
 
-      {/* Kontrol Zoom & Lokasi di Kanan Bawah */}
       <div className="absolute bottom-6 right-5 z-[500] flex flex-col gap-2">
         <button
           type="button"
