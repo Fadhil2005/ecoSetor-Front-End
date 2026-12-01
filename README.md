@@ -66,48 +66,51 @@ Seluruh rute nasabah diproteksi oleh `ProtectedRoute` dengan sesi tersimpan di `
 ecosetor-fe/
 ├── public/
 │   └── images/                          # Aset gambar & ilustrasi dari Figma
-│       ├── logo-ecosetor.png            # Logo daun EcoSetor
-│       ├── auth-illustration.png        # Ilustrasi panel Login, Aktivasi, & Beranda
-│       ├── error-404.png                # Ilustrasi halaman 404
-│       └── waste-prep-bottle.png        # (Opsional) Ilustrasi cara menyiapkan sampah
+│       ├── logo-ecosetor.png            # Logo EcoSetor
+│       ├── auth-illustration.png        # Ilustrasi panel Login & Aktivasi
+│       ├── dashboard-sampah.png         # (Opsional) Ilustrasi kartu tabungan di Beranda (N1)
+│       ├── error-404.png                # Ilustrasi halaman error 404 (U2)
+│       └── waste-prep-bottle.png        # (Opsional) Ilustrasi cara menyiapkan sampah (N4)
 ├── src/
 │   ├── components/
 │   │   ├── common/                      # Komponen reusable antar aktor
 │   │   │   └── BrandLogo.jsx
-│   │   └── public/                      # Komponen peta interaktif (U3 & N6)
+│   │   └── public/                      # Komponen peta interaktif (dipakai di U3 & N6)
 │   │       └── BranchMap.jsx
 │   ├── context/
-│   │   ├── AuthContext.jsx              # State global autentikasi & sesi user
-│   │   └── NasabahDataContext.jsx       # Sinkronisasi state data dummy portal nasabah
+│   │   ├── AuthContext.jsx              # State global autentikasi & sesi user (localStorage)
+│   │   └── NasabahDataContext.jsx       # State data portal nasabah (saldo, voucher, rekening, riwayat)
 │   ├── layouts/
 │   │   ├── AuthLayout.jsx               # Layout split-screen untuk Login & Aktivasi
-│   │   └── NasabahLayout.jsx            # Navbar atas, Banner hero, & Footer nasabah
-│   ├── mocks/                           # Data JSON/JS dummy sebelum integrasi API BE
+│   │   └── NasabahLayout.jsx            # Navbar, Hero Banner, & Footer portal nasabah
+│   ├── mocks/                           # Data dummy lokal sebelum integrasi REST API BE
 │   │   ├── authMock.js
 │   │   ├── branchesMock.js
 │   │   └── nasabahMock.js
 │   ├── pages/
-│   │   ├── public/                      # Halaman umum tanpa login (U1–U4)
+│   │   ├── public/                      # Halaman publik tanpa login (U1–U4)
 │   │   │   ├── BranchLocations.jsx      # U3 - Peta & daftar lokasi cabang
 │   │   │   ├── Login.jsx                # U1 - Halaman masuk & state login gagal
 │   │   │   ├── ActivateAccount.jsx      # U4 - Aktivasi akun dari link WhatsApp
 │   │   │   └── NotFound.jsx             # U2 - Halaman error 404
-│   │   └── nasabah/                     # Halaman portal nasabah (N1–N8)
-│   │       ├── NasabahDashboard.jsx     # N1 - Beranda nasabah
-│   │       ├── Riwayat.jsx              # N2 - Riwayat transaksi
-│   │       ├── DetailTransaksi.jsx      # N3 - Nota setoran & detail transaksi
-│   │       ├── JenisSampah.jsx          # N4 - Daftar jenis dan harga sampah
-│   │       ├── DetailJenisSampah.jsx    # N4 - Detail syarat & cara menyiapkan sampah
-│   │       ├── ProfilNasabah.jsx        # N5 - Profil, rekening/e-wallet, PIN & password
-│   │       ├── LokasiCabangNasabah.jsx  # N6 - Lokasi cabang versi login
-│   │       ├── VoucherNasabah.jsx       # N7 - Voucher aktif, klaim, & riwayat bonus
-│   │       ├── CairkanSaldo.jsx         # N8 - Form cairkan saldo + modal konfirmasi PIN
-│   │       └── StatusPencairan.jsx      # N8 - Halaman status & rincian pencairan
+│   │   ├── nasabah/                     # Halaman portal nasabah (N1–N8)
+│   │   │   ├── NasabahDashboard.jsx     # N1 - Beranda nasabah
+│   │   │   ├── Riwayat.jsx              # N2 - Riwayat transaksi & paginasi
+│   │   │   ├── DetailTransaksi.jsx      # N3 - Nota setoran & detail transaksi
+│   │   │   ├── JenisSampah.jsx          # N4 - Katalog jenis & harga sampah
+│   │   │   ├── DetailJenisSampah.jsx    # N4 - Syarat diterima & cara menyiapkan sampah
+│   │   │   ├── ProfilNasabah.jsx        # N5 - Data diri, rekening/e-wallet, PIN & password
+│   │   │   ├── LokasiCabangNasabah.jsx  # N6 - Peta lokasi cabang versi login
+│   │   │   ├── VoucherNasabah.jsx       # N7 - Voucher aktif, klaim, & riwayat bonus
+│   │   │   ├── CairkanSaldo.jsx         # N8 - Form cairkan saldo + modal konfirmasi PIN
+│   │   │   └── StatusPencairan.jsx      # N8 - Status & rincian pencairan saldo
+│   │   ├── admin/                       # (Disiapkan untuk FE partner - modul Admin)
+│   │   └── pengurus/                    # (Disiapkan untuk FE partner - modul Pengurus)
 │   ├── routes/                          # Pemisahan rute per aktor (anti-konflik merge)
 │   │   ├── ProtectedRoute.jsx
 │   │   ├── publicRoutes.jsx
 │   │   └── nasabahRoutes.jsx
-│   ├── services/                        # Layer pemanggilan data (nantinya diganti Axios/API)
+│   ├── services/                        # Layer pemanggilan data (siap diganti Axios/API BE)
 │   │   ├── authService.js
 │   │   ├── branchService.js
 │   │   └── nasabahService.js
@@ -116,9 +119,13 @@ ecosetor-fe/
 │   ├── App.jsx
 │   ├── index.css
 │   └── main.jsx
+├── eslint.config.js
+├── index.html
+├── package.json
 ├── postcss.config.js
+├── README.md
 ├── tailwind.config.js
-└── package.json
+└── vite.config.js
 ```
 
 ---
@@ -152,11 +159,6 @@ npm run dev
 ```
 Aplikasi berjalan secara lokal di **`http://localhost:5173`**.
 
-### Build untuk Production
-```bash
-npm run build
-```
-
 ---
 
 ## Panduan Login & Testing End-to-End (Mode Data Dummy)
@@ -168,8 +170,6 @@ Saat ini seluruh data menggunakan data dummy lokal di `src/mocks/` (tidak memerl
 | Kebutuhan | Username / Kode | Password / PIN | Tujuan Redirect |
 | :--- | :--- | :--- | :--- |
 | **Login Nasabah** | `sumarni` (atau `NSB-0012`) | `password123` | `/nasabah` |
-| **Login Pengurus** | `pengurus` | `password123` | `/pengurus` *(modul FE partner)* |
-| **Login Admin** | `admin` | `password123` | `/admin` *(modul FE partner)* |
 | **PIN Transaksi (Pencairan)** | — | `123456` | Dipakai di modal konfirmasi pencairan & ubah PIN |
 
 ### 2. Daftar URL Cepat Testing
