@@ -42,7 +42,7 @@ export default function Login() {
 
       // Redirect sesuai role akun (3 aktor)
       if (result.user.role === 'admin') {
-        navigate('/admin', { replace: true });
+        navigate('/admin-pusat', { replace: true });
       } else if (result.user.role === 'pengurus') {
         navigate('/pengurus', { replace: true });
       } else {
