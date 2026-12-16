@@ -138,7 +138,18 @@ export default function NasabahDashboard() {
     .slice(0, 2);
   const totalKg = monthlyDeposits.reduce((acc, m) => acc + m.kg, 0);
   const totalSetoran = monthlyDeposits.reduce((acc, m) => acc + m.count, 0);
-  const maxChartKg = 20;
+  const highestKg = Math.max(...monthlyDeposits.map((m) => m.kg), 0);
+  const maxChartKg = Math.max(20, Math.ceil(highestKg / 5) * 5);
+  const chartTicks = [
+    maxChartKg,
+    Math.round(maxChartKg * 0.75),
+    Math.round(maxChartKg * 0.5),
+    Math.round(maxChartKg * 0.25),
+    0,
+  ];
+  const firstMonthLabel = monthlyDeposits[0]
+    ? `${monthlyDeposits[0].month} ${monthlyDeposits[0].year || new Date().getFullYear()}`
+    : '';
 
   const featuredPrices = [
     wasteItems.find((w) => w.slug === 'kaleng-aluminium'),
@@ -304,7 +315,8 @@ export default function NasabahDashboard() {
                   Sampah yang kamu setor per bulan
                 </h2>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Total {formatKg(totalKg)} dari {totalSetoran} setoran sejak Mei 2026
+                  Total {formatKg(totalKg)} dari {totalSetoran} setoran sejak{' '}
+                  {firstMonthLabel}
                 </p>
               </div>
 
@@ -337,7 +349,7 @@ export default function NasabahDashboard() {
             {chartTab === 'grafik' ? (
               <div className="relative pt-4">
                 <div className="flex items-end gap-3 h-48 border-b border-gray-200 pb-1 pl-9 relative">
-                  {[20, 15, 10, 5, 0].map((tick) => (
+                  {chartTicks.map((tick) => (
                     <div
                       key={tick}
                       style={{ bottom: `${(tick / maxChartKg) * 100}%` }}
@@ -351,7 +363,7 @@ export default function NasabahDashboard() {
                   <div className="relative z-10 flex-1 grid grid-cols-7 gap-2 sm:gap-4 h-full items-end">
                     {monthlyDeposits.map((item) => {
                       const heightPct = Math.min(100, (item.kg / maxChartKg) * 100);
-                      const showTopLabel = item.kg >= 8.5 || item.isCurrent;
+                      const showTopLabel = item.kg > 0;
                       return (
                         <div
                           key={item.month}
@@ -364,7 +376,10 @@ export default function NasabahDashboard() {
                           )}
                           <div
                             title={`${item.month}: ${formatKg(item.kg)}`}
-                            style={{ height: `${heightPct}%` }}
+                            style={{
+                              height: `${heightPct}%`,
+                              minHeight: item.kg > 0 ? '6px' : '0px',
+                            }}
                             className={`w-4 sm:w-5 rounded-t-md transition-all ${
                               item.isCurrent ? 'bg-[#74C08A]' : 'bg-eco-primary'
                             }`}
@@ -402,7 +417,8 @@ export default function NasabahDashboard() {
                     {monthlyDeposits.map((item) => (
                       <tr key={item.month}>
                         <td className="py-2.5 font-medium text-gray-900">
-                          {item.month} 2026 {item.isCurrent ? '(berjalan)' : ''}
+                          {item.month} {item.year || new Date().getFullYear()}{' '}
+                          {item.isCurrent ? '(berjalan)' : ''}
                         </td>
                         <td className="py-2.5 text-gray-600">{item.count} setoran</td>
                         <td className="py-2.5 font-semibold text-gray-900 text-right">

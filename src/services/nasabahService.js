@@ -570,11 +570,14 @@ function mapMutasiToTransaction(row, withdrawalDetail, branchName) {
   const nominal = Number(row.nominal || 0);
   const isIncoming = row.jenis_mutasi === 'masuk';
   const jenis = String(row.jenis_transaksi || '').toLowerCase();
+  const rawTxStatus = String(row.status_transaksi || '').toLowerCase();
   const { dateText, shortDate, periodMonths, dateObj } = formatDateParts(
     row.tanggal_mutasi
   );
 
   const isSetoran = jenis === 'setoran' || (isIncoming && jenis !== 'pencairan');
+  const isValidSetoran =
+    jenis === 'setoran' && isIncoming && rawTxStatus !== 'ditolak';
   const isTarikTunai = jenis === 'tarik_tunai';
 
   let kindLabel = isIncoming ? 'Mutasi masuk' : 'Mutasi keluar';
@@ -613,6 +616,9 @@ function mapMutasiToTransaction(row, withdrawalDetail, branchName) {
     id: row.nomor_transaksi || `MUT-${row.id_mutasi}`,
     mutasiId: row.id_mutasi,
     transaksiId: row.transaksi_id,
+    jenisTransaksi: jenis,
+    isIncoming,
+    rawTxStatus,
     type: isSetoran || (jenis === 'pencairan' && isIncoming) ? 'setoran' : 'pencairan',
     subType: isSetoran ? undefined : isTarikTunai ? 'cash' : 'bank',
     kindLabel,
@@ -628,16 +634,20 @@ function mapMutasiToTransaction(row, withdrawalDetail, branchName) {
         : `Ke rekening ${receiptInfo.shortDestination}`
       : row.keterangan || kindLabel,
     destinationLabel: receiptInfo ? receiptInfo.destinationLabel : keterangan,
-    weightKg: 0,
-    itemsSubtotal: isIncoming ? nominal : 0,
-    bonusAmount: 0,
+    weightKg: isValidSetoran ? Number(row.total_berat || 0) : 0,
+    itemsSubtotal: isValidSetoran
+      ? Number(row.total_nilai_sampah || nominal)
+      : isIncoming
+        ? nominal
+        : 0,
+    bonusAmount: isValidSetoran ? Number(row.total_bonus || 0) : 0,
     bonusVoucher: null,
     fee: receiptInfo ? receiptInfo.fee : 0,
     receivedAmount: receiptInfo ? receiptInfo.received : nominal,
     amount: isIncoming ? nominal : -Math.abs(nominal),
     balanceBefore: Number(row.saldo_sebelum || 0),
     balanceAfter: Number(row.saldo_sesudah || 0),
-    status: statusLabel,
+    status: rawTxStatus === 'ditolak' ? 'Dibatalkan' : statusLabel,
     buktiUrl: receiptInfo?.buktiUrl || null,
     recordedBy: jenis === 'pencairan' ? 'Admin Pusat' : 'Pengurus Cabang',
     recordedRole: jenis === 'pencairan' ? 'Admin' : 'Pengurus',
@@ -694,6 +704,7 @@ function buildMonthlyDeposits(transactions) {
     buckets.push({
       key: `${d.getFullYear()}-${d.getMonth()}`,
       month: MONTH_SHORT[d.getMonth()],
+      year: d.getFullYear(),
       sublabel: i === 0 ? 'berjalan' : undefined,
       kg: 0,
       count: 0,
@@ -704,12 +715,19 @@ function buildMonthlyDeposits(transactions) {
   const bucketMap = new Map(buckets.map((b) => [b.key, b]));
 
   transactions.forEach((tx) => {
-    if (tx.type !== 'setoran' || !tx.rawDate) return;
+    if (
+      tx.jenisTransaksi !== 'setoran' ||
+      !tx.isIncoming ||
+      tx.rawTxStatus === 'ditolak' ||
+      !tx.rawDate
+    ) {
+      return;
+    }
     const key = `${tx.rawDate.getFullYear()}-${tx.rawDate.getMonth()}`;
     const bucket = bucketMap.get(key);
     if (bucket) {
       bucket.count += 1;
-      bucket.kg += Number(tx.weightKg || 0);
+      bucket.kg = Number((bucket.kg + Number(tx.weightKg || 0)).toFixed(2));
     }
   });
 
