@@ -41,7 +41,7 @@ export default function Login() {
       setSession(result);
 
       // Redirect sesuai role akun (3 aktor)
-      if (result.user.role === 'admin') {
+      if (result.user.role === 'admin_pusat') {
         navigate('/admin-pusat', { replace: true });
       } else if (result.user.role === 'pengurus') {
         navigate('/pengurus', { replace: true });

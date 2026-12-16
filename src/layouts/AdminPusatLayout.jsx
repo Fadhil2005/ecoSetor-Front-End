@@ -6,6 +6,7 @@ import {
   UserCog,
   Tag,
   Ticket,
+  Wallet,
   MapPin,
   FileText,
   LogOut,
@@ -13,6 +14,7 @@ import {
   X,
   Leaf,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 const NAV_ITEMS = [
   { to: '/admin-pusat', label: 'Ringkasan', icon: LayoutGrid, end: true },
@@ -20,15 +22,31 @@ const NAV_ITEMS = [
   { to: '/admin-pusat/akun', label: 'Akun dan Akses', icon: UserCog },
   { to: '/admin-pusat/harga', label: 'Harga dan Klasifikasi', icon: Tag },
   { to: '/admin-pusat/voucher', label: 'Voucher', icon: Ticket },
+  { to: '/admin-pusat/pencairan', label: 'Pencairan Saldo', icon: Wallet },
   { to: '/admin-pusat/cabang', label: 'Cabang', icon: MapPin },
   { to: '/admin-pusat/laporan', label: 'Laporan', icon: FileText },
 ];
 
+function getInitials(name) {
+  const words = String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return 'AP';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return (words[0][0] + words[words.length - 1][0]).toUpperCase();
+}
+
 export default function AdminPusatLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const navigate = useNavigate();
+  const auth = useAuth?.();
+
+  const adminName =
+    auth?.user?.nama_lengkap || auth?.user?.name || 'Admin Pusat';
 
   const handleLogout = () => {
+    if (auth?.logout) auth.logout();
     navigate('/login');
   };
 
@@ -87,14 +105,15 @@ export default function AdminPusatLayout() {
       <div className="p-4 mt-auto border-t border-white/10 flex items-center justify-between">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-full bg-[#245937] text-emerald-200 text-xs font-bold flex items-center justify-center shrink-0">
-            HS
+            {getInitials(adminName)}
           </div>
           <div className="truncate">
-            <div className="text-xs font-semibold text-white truncate">Hadi Santoso</div>
+            <div className="text-xs font-semibold text-white truncate">{adminName}</div>
             <div className="text-[11px] text-emerald-200/70">Admin pusat</div>
           </div>
         </div>
         <button
+          type="button"
           onClick={handleLogout}
           title="Keluar"
           className="p-2 rounded-lg text-emerald-200/75 hover:text-white hover:bg-white/10 transition-colors"
@@ -122,6 +141,7 @@ export default function AdminPusatLayout() {
           <div className="relative w-64 max-w-xs h-full z-10">
             <SidebarContent />
             <button
+              type="button"
               onClick={() => setSidebarOpen(false)}
               className="absolute top-4 right-3 p-1.5 text-white/80 hover:text-white"
             >
@@ -140,6 +160,7 @@ export default function AdminPusatLayout() {
             <span className="font-bold text-sm">EcoSetor — Admin Pusat</span>
           </div>
           <button
+            type="button"
             onClick={() => setSidebarOpen(true)}
             className="p-1.5 rounded-lg hover:bg-white/10"
           >

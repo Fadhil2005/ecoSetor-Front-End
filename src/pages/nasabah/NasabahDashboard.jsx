@@ -22,16 +22,23 @@ import {
 } from 'lucide-react';
 import NasabahLayout, { NasabahPageBanner } from '../../layouts/NasabahLayout';
 import { useNasabahData } from '../../context/NasabahDataContext';
-import { MOCK_BRANCHES, MOCK_USER_LOCATION } from '../../mocks/branchesMock';
+import { getBranches, DEFAULT_USER_LOCATION } from '../../services/branchService';
 import { formatRupiah, formatKg } from '../../utils/formatters';
 
-function MiniBranchMap({ branch }) {
+function MiniBranchMap({ branch, userLocation = DEFAULT_USER_LOCATION }) {
   const ref = useRef(null);
 
   useEffect(() => {
     if (!ref.current) return;
+
+    const hasBranchCoords =
+      Number.isFinite(branch?.lat) && Number.isFinite(branch?.lng);
+    const center = hasBranchCoords
+      ? [branch.lat, branch.lng]
+      : [userLocation.lat, userLocation.lng];
+
     const map = L.map(ref.current, {
-      center: [branch.lat, branch.lng],
+      center,
       zoom: 15,
       zoomControl: false,
       attributionControl: false,
@@ -40,15 +47,19 @@ function MiniBranchMap({ branch }) {
       doubleClickZoom: false,
     });
 
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+    }).addTo(map);
 
-    const branchIcon = L.divIcon({
-      className: 'custom-leaflet-marker',
-      html: `<div style="width:28px;height:28px;border-radius:9999px;background:#143622;color:#fff;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);font-size:12px;">♻</div>`,
-      iconSize: [28, 28],
-      iconAnchor: [14, 14],
-    });
-    L.marker([branch.lat, branch.lng], { icon: branchIcon }).addTo(map);
+    if (hasBranchCoords) {
+      const branchIcon = L.divIcon({
+        className: 'custom-leaflet-marker',
+        html: `<div style="width:28px;height:28px;border-radius:9999px;background:#143622;color:#fff;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);font-size:12px;">♻</div>`,
+        iconSize: [28, 28],
+        iconAnchor: [14, 14],
+      });
+      L.marker([branch.lat, branch.lng], { icon: branchIcon }).addTo(map);
+    }
 
     const userIcon = L.divIcon({
       className: 'custom-leaflet-marker',
@@ -56,18 +67,39 @@ function MiniBranchMap({ branch }) {
       iconSize: [12, 12],
       iconAnchor: [6, 6],
     });
-    L.marker([MOCK_USER_LOCATION.lat, MOCK_USER_LOCATION.lng], { icon: userIcon }).addTo(map);
+    L.marker([userLocation.lat, userLocation.lng], { icon: userIcon }).addTo(map);
 
     return () => map.remove();
-  }, [branch.lat, branch.lng]);
+  }, [branch?.lat, branch?.lng, userLocation.lat, userLocation.lng]);
 
-  return <div ref={ref} className="w-full h-36 rounded-xl overflow-hidden border border-gray-100 z-0" />;
+  return (
+    <div
+      ref={ref}
+      className="w-full h-36 rounded-xl overflow-hidden border border-gray-100 z-0"
+    />
+  );
 }
 
 export default function NasabahDashboard() {
   const { data, loading } = useNasabahData();
   const [chartTab, setChartTab] = useState('grafik'); // 'grafik' | 'tabel'
   const [imgErr, setImgErr] = useState(false);
+  const [branches, setBranches] = useState([]);
+  const [userLocation, setUserLocation] = useState(DEFAULT_USER_LOCATION);
+
+  useEffect(() => {
+    let active = true;
+    getBranches()
+      .then((res) => {
+        if (!active) return;
+        if (Array.isArray(res?.branches)) setBranches(res.branches);
+        if (res?.userLocation) setUserLocation(res.userLocation);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   if (loading || !data) {
     return (
@@ -80,8 +112,30 @@ export default function NasabahDashboard() {
   }
 
   const { profile, monthlyDeposits, transactions, vouchers, wasteItems } = data;
-  const myBranch = MOCK_BRANCHES.find((b) => b.name === profile.branchName) || MOCK_BRANCHES[0];
-  const recentDeposits = transactions.filter((t) => t.type === 'setoran').slice(0, 2);
+  const availableBranches =
+    Array.isArray(data?.branches) && data.branches.length > 0
+      ? data.branches
+      : branches;
+
+  const myBranch =
+    availableBranches.find(
+      (b) =>
+        (profile.cabangId && String(b.id) === String(profile.cabangId)) ||
+        (b.name || '').toLowerCase() ===
+          (profile.branchName || '').toLowerCase()
+    ) ||
+    availableBranches[0] || {
+      name: profile.branchName || 'Cabang EcoSetor',
+      statusLabel: 'Cabang aktif',
+      address: profile.shortAddress || 'Alamat cabang belum tersedia',
+      schedule: 'Lihat jadwal operasional di halaman lokasi',
+      lat: null,
+      lng: null,
+    };
+
+  const recentDeposits = transactions
+    .filter((t) => t.type === 'setoran')
+    .slice(0, 2);
   const totalKg = monthlyDeposits.reduce((acc, m) => acc + m.kg, 0);
   const totalSetoran = monthlyDeposits.reduce((acc, m) => acc + m.count, 0);
   const maxChartKg = 20;
@@ -137,7 +191,9 @@ export default function NasabahDashboard() {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
                 <div className="sm:col-span-2">
-                  <p className="text-xs text-amber-900/70 font-medium">Saldo tabungan</p>
+                  <p className="text-xs text-amber-900/70 font-medium">
+                    Saldo tabungan
+                  </p>
                   <p className="text-4xl font-extrabold text-gray-900 tracking-tight mt-1">
                     {formatRupiah(profile.saldo)}
                   </p>
@@ -213,7 +269,7 @@ export default function NasabahDashboard() {
                 </span>
               </div>
 
-              <MiniBranchMap branch={myBranch} />
+              <MiniBranchMap branch={myBranch} userLocation={userLocation} />
 
               <div className="mt-3.5">
                 <p className="font-bold text-sm text-gray-900">{myBranch.name}</p>
@@ -297,7 +353,10 @@ export default function NasabahDashboard() {
                       const heightPct = Math.min(100, (item.kg / maxChartKg) * 100);
                       const showTopLabel = item.kg >= 8.5 || item.isCurrent;
                       return (
-                        <div key={item.month} className="flex flex-col items-center h-full justify-end">
+                        <div
+                          key={item.month}
+                          className="flex flex-col items-center h-full justify-end"
+                        >
                           {showTopLabel && (
                             <span className="text-[10px] font-semibold text-gray-700 mb-1">
                               {formatKg(item.kg)}
@@ -319,7 +378,9 @@ export default function NasabahDashboard() {
                 <div className="grid grid-cols-7 gap-2 sm:gap-4 pl-9 pt-2 text-center">
                   {monthlyDeposits.map((item) => (
                     <div key={item.month} className="leading-tight">
-                      <p className="text-[11px] font-medium text-gray-600">{item.month}</p>
+                      <p className="text-[11px] font-medium text-gray-600">
+                        {item.month}
+                      </p>
                       {item.sublabel && (
                         <p className="text-[10px] text-gray-400">{item.sublabel}</p>
                       )}
@@ -381,7 +442,9 @@ export default function NasabahDashboard() {
                         <div>
                           <p className="text-xs font-bold text-gray-900">{v.title}</p>
                           {v.shortExpiry && (
-                            <p className="text-[11px] text-gray-500 mt-0.5">{v.shortExpiry}</p>
+                            <p className="text-[11px] text-gray-500 mt-0.5">
+                              {v.shortExpiry}
+                            </p>
                           )}
                         </div>
                       </div>
@@ -404,7 +467,8 @@ export default function NasabahDashboard() {
                           />
                         </div>
                         <p className="text-[11px] text-gray-500 mt-1">
-                          {formatKg(v.progressCurrent).replace(' kg', '')} dari {v.progressTarget} kg
+                          {formatKg(v.progressCurrent).replace(' kg', '')} dari{' '}
+                          {v.progressTarget} kg
                         </p>
                       </div>
                     )}
@@ -428,7 +492,9 @@ export default function NasabahDashboard() {
           {/* Transaksi Terakhir */}
           <div className="lg:col-span-2 bg-white rounded-2xl border border-gray-200/80 p-6 shadow-sm">
             <div className="flex items-center justify-between gap-2 mb-4">
-              <h2 className="font-bold text-gray-900 text-base">Transaksi terakhir</h2>
+              <h2 className="font-bold text-gray-900 text-base">
+                Transaksi terakhir
+              </h2>
               <Link
                 to="/nasabah/riwayat"
                 className="inline-flex items-center gap-1 text-xs font-semibold text-eco-primary hover:underline"
@@ -470,7 +536,9 @@ export default function NasabahDashboard() {
                         <p className="text-sm font-semibold text-gray-900 truncate">
                           {trx.title}
                         </p>
-                        <p className="text-xs text-gray-500 truncate mt-0.5">{trx.subtitle}</p>
+                        <p className="text-xs text-gray-500 truncate mt-0.5">
+                          {trx.subtitle}
+                        </p>
                       </div>
                     </div>
 
@@ -500,7 +568,9 @@ export default function NasabahDashboard() {
           <div className="space-y-4">
             <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-sm">
               <h2 className="font-bold text-gray-900 text-base">Harga per kg</h2>
-              <p className="text-xs text-gray-500 mt-0.5 mb-4">Berlaku sejak 1 Sep 2026</p>
+              <p className="text-xs text-gray-500 mt-0.5 mb-4">
+                Berlaku sejak 1 Sep 2026
+              </p>
 
               <div className="space-y-3">
                 {featuredPrices.map((item) => {
@@ -523,8 +593,12 @@ export default function NasabahDashboard() {
                           <IconComp className="w-4 h-4" />
                         </span>
                         <div>
-                          <p className="text-xs font-semibold text-gray-900">{item.name}</p>
-                          <p className="text-[11px] text-gray-400">{item.category}</p>
+                          <p className="text-xs font-semibold text-gray-900">
+                            {item.name}
+                          </p>
+                          <p className="text-[11px] text-gray-400">
+                            {item.category}
+                          </p>
                         </div>
                       </div>
                       <span className="text-xs font-bold text-gray-900">
@@ -548,7 +622,9 @@ export default function NasabahDashboard() {
             <div className="bg-white rounded-2xl border border-gray-200/80 p-4 shadow-sm flex items-start gap-3">
               <HelpCircle className="w-4 h-4 text-gray-400 shrink-0 mt-0.5" />
               <div>
-                <p className="text-xs font-bold text-gray-900">Catatan tidak cocok?</p>
+                <p className="text-xs font-bold text-gray-900">
+                  Catatan tidak cocok?
+                </p>
                 <p className="text-xs text-gray-500 mt-0.5 leading-relaxed">
                   Tunjukkan nomor nota di riwayat ke pengurus saat jadwal penimbangan.
                 </p>

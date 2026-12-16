@@ -15,56 +15,166 @@ import {
   Clock,
   Scale,
   ArrowLeft,
+  Copy,
+  Link2,
+  MessageCircle,
 } from 'lucide-react';
+import { usePengurusData } from '../../context/PengurusDataContext';
+
+function formatIndoDateTime(date = new Date()) {
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
+
+function formatWhatsAppNumber(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0')) return `62${digits.slice(1)}`;
+  if (digits.startsWith('62')) return digits;
+  return `62${digits}`;
+}
 
 export default function RegisterNasabah() {
   const navigate = useNavigate();
+  const { data, registerNasabah } = usePengurusData();
 
-  const [nama, setNama] = useState('Ani Rahmawati');
-  const [nik, setNik] = useState('3374 0412 0289 0012');
-  const [tglLahir, setTglLahir] = useState('4 Februari 1989');
-  const [noHp, setNoHp] = useState('0857-2210-6634');
-  const [alamat, setAlamat] = useState('Dusun Krajan RT 06 / RW 02');
-  const [cabang] = useState('Cabang Krajan');
-  const [username, setUsername] = useState('ani.rahmawati');
-  const [cocokKtp, setCocokKtp] = useState(true);
-  const [isSubmitted, setIsSubmitted] = useState(false);
+  const branchName = data?.branch?.nama || 'Cabang EcoSetor';
+  const officerName = data?.officer?.nama || 'Pengurus';
+
+  const [nama, setNama] = useState('');
+  const [nik, setNik] = useState('');
+  const [tglLahir, setTglLahir] = useState('');
+  const [noHp, setNoHp] = useState('');
+  const [alamat, setAlamat] = useState('');
+  const [username, setUsername] = useState('');
+  const [usernameEdited, setUsernameEdited] = useState(false);
+  const [cocokKtp, setCocokKtp] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [createdResult, setCreatedResult] = useState(null);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const handleNamaChange = (val) => {
     setNama(val);
-    setUsername(val.trim().toLowerCase().replace(/\s+/g, '.'));
+    if (!usernameEdited) {
+      const slug = val
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, '')
+        .replace(/\s+/g, '.');
+      setUsername(slug);
+    }
   };
 
-  const handleSubmit = (e) => {
+  const handleNikChange = (val) => {
+    const digitsOnly = val.replace(/\D/g, '').slice(0, 16);
+    setNik(digitsOnly);
+  };
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!cocokKtp || !nama) return;
-    setIsSubmitted(true);
+    setErrorMsg('');
+
+    if (!cocokKtp || !nama.trim() || !username.trim()) return;
+
+    if (nik.length !== 16) {
+      setErrorMsg('NIK harus terdiri dari 16 digit angka sesuai KTP.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await registerNasabah({
+        namaLengkap: nama.trim(),
+        username: username.trim(),
+        nik,
+        tanggalLahir: tglLahir || null,
+        alamat: alamat.trim(),
+        nomorHp: noHp.replace(/[^\d+]/g, ''),
+      });
+
+      setCreatedResult({
+        nasabah: res?.data || {},
+        activation: res?.activation || null,
+        alamat: alamat.trim(),
+        noHp: noHp.trim(),
+        createdAt: formatIndoDateTime(new Date()),
+      });
+    } catch (err) {
+      setErrorMsg(err.message || 'Gagal mendaftarkan nasabah baru.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCopyLink = async (linkText) => {
+    if (!linkText) return;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(linkText);
+      } else {
+        const tempInput = document.createElement('textarea');
+        tempInput.value = linkText;
+        tempInput.style.position = 'fixed';
+        tempInput.style.opacity = '0';
+        document.body.appendChild(tempInput);
+        tempInput.select();
+        document.execCommand('copy');
+        document.body.removeChild(tempInput);
+      }
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      // Abaikan jika clipboard diblokir browser
+    }
   };
 
   // LAYAR BERHASIL DIDAFTARKAN
-  if (isSubmitted) {
+  if (createdResult) {
+    const created = createdResult.nasabah;
+    const activationToken = createdResult.activation?.token || '';
+    const expiresIn = createdResult.activation?.expires_in || '3 hari';
+    const nomorNasabah = created.nomor_nasabah || `ECS-${created.id_nasabah || ''}`;
+    const namaLengkap = created.nama_lengkap || nama;
+    const registeredUsername = created.username || username;
+
+    const activationLink = activationToken
+      ? `${window.location.origin}/aktivasi/${encodeURIComponent(activationToken)}${
+          registeredUsername
+            ? `?username=${encodeURIComponent(registeredUsername)}`
+            : ''
+        }`
+      : '';
+
+    const waPhone = formatWhatsAppNumber(createdResult.noHp);
+    const waMessage = `Halo ${namaLengkap}, akun EcoSetor (${branchName}) milikmu sudah terdaftar dengan username "${registeredUsername}".\n\nSilakan buka link berikut untuk membuat password dan mengaktifkan akun (berlaku ${expiresIn}):\n${activationLink}`;
+    const waHref = activationLink
+      ? `https://wa.me/${waPhone}?text=${encodeURIComponent(waMessage)}`
+      : '';
+
     const newNasabahObj = {
-      id: 'NSB-0063',
-      nama: `Bu ${nama}`,
-      inisial: nama
+      id: nomorNasabah,
+      nasabahId: created.id_nasabah,
+      nomorNasabah,
+      nama: namaLengkap,
+      username: registeredUsername,
+      inisial: namaLengkap
         .split(' ')
+        .filter(Boolean)
         .map((n) => n[0])
         .join('')
         .slice(0, 2)
         .toUpperCase(),
-      alamat,
-      status: 'Menunggu verifikasi',
+      alamat: createdResult.alamat || '-',
+      status: 'Menunggu aktivasi',
       saldo: 0,
-      vouchers: [
-        {
-          id: 'VCR-BARU5K',
-          nama: 'Setoran Pertama Rp5.000',
-          deskripsi: 'Bonus tetap Rp5.000 untuk setoran pertama nasabah baru.',
-          kategoriSyarat: 'Semua',
-          minBerat: 1.0,
-          nominalTetap: 5000,
-        },
-      ],
+      vouchers: [],
     };
 
     return (
@@ -75,9 +185,51 @@ export default function RegisterNasabah() {
           </div>
           <h1 className="text-2xl font-bold text-slate-900">Nasabah berhasil didaftarkan</h1>
           <p className="text-xs text-slate-500">
-            Bu {nama} terdaftar dengan nomor NSB-0063. Password sementara dikirim lewat SMS ke {noHp}.
+            {namaLengkap} terdaftar dengan nomor{' '}
+            <span className="font-semibold text-slate-700">{nomorNasabah}</span>.
+            Kirimkan link aktivasi di bawah agar nasabah dapat membuat password dan mengaktifkan akunnya.
           </p>
         </div>
+
+        {/* Kartu Link Aktivasi */}
+        {activationLink && (
+          <div className="bg-emerald-50/90 border border-emerald-200 rounded-2xl p-4 space-y-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="p-2 rounded-xl bg-emerald-100 text-emerald-800 shrink-0 mt-0.5">
+                <Link2 className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-bold text-emerald-950">
+                  Link Aktivasi Akun (berlaku {expiresIn})
+                </div>
+                <div className="font-mono text-xs text-emerald-900 break-all mt-1.5 bg-white/90 px-3 py-2 rounded-lg border border-emerald-200/80 select-all">
+                  {activationLink}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => handleCopyLink(activationLink)}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-[#237A46] hover:bg-[#1B6137] text-white rounded-xl text-xs font-semibold transition-colors"
+              >
+                {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedLink ? 'Link Tersalin' : 'Salin Link'}
+              </button>
+
+              <a
+                href={waHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-white hover:bg-emerald-100/60 border border-emerald-300 text-emerald-800 rounded-xl text-xs font-semibold transition-colors"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                Kirim WhatsApp
+              </a>
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {/* Card Kiri: Akun nasabah baru */}
@@ -86,30 +238,30 @@ export default function RegisterNasabah() {
               <h2 className="font-bold text-sm text-slate-900">Akun nasabah baru</h2>
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-semibold">
                 <Clock className="w-3 h-3" />
-                Menunggu verifikasi
+                Menunggu aktivasi
               </span>
             </div>
 
             <div className="divide-y divide-slate-100 text-xs">
               <div className="py-2.5 flex justify-between">
                 <span className="text-slate-500">Nomor nasabah</span>
-                <span className="font-bold text-slate-900">NSB-0063</span>
+                <span className="font-bold text-slate-900">{nomorNasabah}</span>
               </div>
               <div className="py-2.5 flex justify-between">
                 <span className="text-slate-500">Nama</span>
-                <span className="font-bold text-slate-900">Bu {nama}</span>
+                <span className="font-bold text-slate-900">{namaLengkap}</span>
               </div>
               <div className="py-2.5 flex justify-between">
                 <span className="text-slate-500">Username</span>
-                <span className="font-bold text-slate-900">{username}</span>
+                <span className="font-bold text-slate-900">{registeredUsername}</span>
               </div>
               <div className="py-2.5 flex justify-between">
                 <span className="text-slate-500">Cabang</span>
-                <span className="font-bold text-slate-900">{cabang}</span>
+                <span className="font-bold text-slate-900">{branchName}</span>
               </div>
               <div className="py-2.5 flex justify-between">
-                <span className="text-slate-500">Voucher</span>
-                <span className="font-bold text-emerald-700">Setoran Pertama Rp5.000, aktif</span>
+                <span className="text-slate-500">No. HP</span>
+                <span className="font-bold text-slate-900">{createdResult.noHp || '-'}</span>
               </div>
             </div>
           </div>
@@ -125,7 +277,9 @@ export default function RegisterNasabah() {
                 </div>
                 <div>
                   <div className="font-bold text-slate-900">Akun dibuat pengurus</div>
-                  <div className="text-[11px] text-slate-400">Bu Ratna, 23 Nov 2026, 08.40</div>
+                  <div className="text-[11px] text-slate-400">
+                    {officerName}, {createdResult.createdAt}
+                  </div>
                 </div>
               </div>
 
@@ -134,9 +288,9 @@ export default function RegisterNasabah() {
                   <Clock className="w-3.5 h-3.5" />
                 </div>
                 <div>
-                  <div className="font-bold text-slate-900">Verifikasi admin cabang</div>
+                  <div className="font-bold text-slate-900">Aktivasi akun oleh nasabah</div>
                   <div className="text-[11px] text-slate-400">
-                    Data dicocokkan dengan KTP, biasanya 1 hari kerja
+                    Nasabah membuka link aktivasi dan membuat password baru
                   </div>
                 </div>
               </div>
@@ -146,9 +300,9 @@ export default function RegisterNasabah() {
                   <span className="w-1.5 h-1.5 rounded-full bg-slate-300" />
                 </div>
                 <div>
-                  <div className="font-bold text-slate-500">Bisa mencairkan saldo</div>
+                  <div className="font-bold text-slate-500">Setoran & pencairan saldo</div>
                   <div className="text-[11px] text-slate-400">
-                    Tunai di cabang atau ke rekening dan e-wallet
+                    Setoran sampah langsung bisa dicatat; pencairan terbuka setelah akun aktif
                   </div>
                 </div>
               </div>
@@ -176,7 +330,11 @@ export default function RegisterNasabah() {
               setNoHp('');
               setAlamat('');
               setUsername('');
-              setIsSubmitted(false);
+              setUsernameEdited(false);
+              setCocokKtp(false);
+              setErrorMsg('');
+              setCopiedLink(false);
+              setCreatedResult(null);
             }}
             className="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold"
           >
@@ -202,7 +360,7 @@ export default function RegisterNasabah() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Daftarkan nasabah baru</h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Akun langsung bisa dipakai untuk setoran. Pencairan saldo terbuka setelah diverifikasi admin cabang.
+            Akun langsung tercatat di {branchName} dan dapat segera digunakan untuk setoran sampah.
           </p>
         </div>
         <Link
@@ -214,23 +372,32 @@ export default function RegisterNasabah() {
         </Link>
       </div>
 
+      {errorMsg && (
+        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700">
+          {errorMsg}
+        </div>
+      )}
+
       {/* Main Split */}
       <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Form */}
         <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-4">
           <div>
             <h2 className="font-bold text-base text-slate-900">Data diri sesuai KTP</h2>
-            <p className="text-xs text-slate-400">Semua kolom wajib diisi.</p>
+            <p className="text-xs text-slate-400">Nama lengkap, NIK, dan username wajib diisi.</p>
           </div>
 
           <div className="max-w-md space-y-4">
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Nama lengkap</label>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Nama lengkap <span className="text-red-500">*</span>
+              </label>
               <div className="relative">
                 <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   required
+                  placeholder="Contoh: Ani Rahmawati"
                   value={nama}
                   onChange={(e) => handleNamaChange(e.target.value)}
                   className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 rounded-xl text-xs font-medium text-slate-800"
@@ -239,18 +406,25 @@ export default function RegisterNasabah() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">NIK</label>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                NIK <span className="text-red-500">*</span>
+              </label>
               <div className="relative">
                 <CreditCard className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
+                  inputMode="numeric"
                   required
+                  maxLength={16}
+                  placeholder="16 digit angka sesuai KTP"
                   value={nik}
-                  onChange={(e) => setNik(e.target.value)}
+                  onChange={(e) => handleNikChange(e.target.value)}
                   className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 rounded-xl text-xs font-medium text-slate-800"
                 />
               </div>
-              <p className="text-[11px] text-slate-400 mt-1">16 angka sesuai KTP.</p>
+              <p className="text-[11px] text-slate-400 mt-1">
+                {nik.length}/16 digit angka sesuai KTP.
+              </p>
             </div>
 
             <div>
@@ -258,8 +432,7 @@ export default function RegisterNasabah() {
               <div className="relative">
                 <Calendar className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
-                  type="text"
-                  required
+                  type="date"
                   value={tglLahir}
                   onChange={(e) => setTglLahir(e.target.value)}
                   className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 rounded-xl text-xs font-medium text-slate-800"
@@ -272,16 +445,13 @@ export default function RegisterNasabah() {
               <div className="relative">
                 <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
-                  type="text"
-                  required
+                  type="tel"
+                  placeholder="Contoh: 085722106634"
                   value={noHp}
                   onChange={(e) => setNoHp(e.target.value)}
-                  className="w-full pl-10 pr-3.5 py-2.5 border border-emerald-500 rounded-xl text-xs font-semibold text-slate-900"
+                  className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900"
                 />
               </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                Password sementara dikirim lewat SMS ke nomor ini.
-              </p>
             </div>
           </div>
 
@@ -291,7 +461,7 @@ export default function RegisterNasabah() {
               <MapPin className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                required
+                placeholder="Contoh: Dusun Krajan RT 06 / RW 02"
                 value={alamat}
                 onChange={(e) => setAlamat(e.target.value)}
                 className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 rounded-xl text-xs font-medium text-slate-800"
@@ -306,10 +476,10 @@ export default function RegisterNasabah() {
                 <Store className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <select
                   disabled
-                  value={cabang}
+                  value={branchName}
                   className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 rounded-xl text-xs font-medium text-slate-700 bg-slate-50"
                 >
-                  <option>{cabang}</option>
+                  <option>{branchName}</option>
                 </select>
               </div>
               <p className="text-[11px] text-slate-400 mt-1">
@@ -318,18 +488,24 @@ export default function RegisterNasabah() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Username</label>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Username <span className="text-red-500">*</span>
+              </label>
               <div className="relative">
                 <AtSign className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   required
+                  placeholder="Contoh: ani.rahmawati"
                   value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  onChange={(e) => {
+                    setUsernameEdited(true);
+                    setUsername(e.target.value);
+                  }}
                   className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 rounded-xl text-xs font-medium text-slate-800"
                 />
               </div>
-              <p className="text-[11px] text-slate-400 mt-1">Dibuat otomatis, bisa diubah.</p>
+              <p className="text-[11px] text-slate-400 mt-1">Dibuat otomatis dari nama, bisa diubah.</p>
             </div>
           </div>
 
@@ -350,10 +526,10 @@ export default function RegisterNasabah() {
 
           <ol className="space-y-3.5 text-xs text-slate-600">
             {[
-              'Akun langsung aktif dengan nomor nasabah baru.',
-              'Password sementara dikirim lewat SMS. Nasabah wajib menggantinya saat pertama masuk.',
-              'Voucher Setoran Pertama Rp5.000 masuk otomatis.',
-              'Admin cabang memverifikasi data. Sebelum itu, pencairan saldo dikunci.',
+              'Sistem membuatkan nomor nasabah unik secara otomatis.',
+              'Link aktivasi akun berlaku selama 3 hari agar nasabah dapat mengatur password pribadi.',
+              'Pengurus sudah bisa langsung mencatat setoran sampah pertama nasabah.',
+              'Pencairan saldo terbuka setelah akun nasabah diaktivasi.',
             ].map((teks, idx) => (
               <li key={idx} className="flex items-start gap-3">
                 <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
@@ -366,11 +542,11 @@ export default function RegisterNasabah() {
 
           <button
             type="submit"
-            disabled={!cocokKtp}
+            disabled={!cocokKtp || submitting}
             className="w-full inline-flex items-center justify-center gap-2 py-2.5 bg-[#237A46] hover:bg-[#1B6137] disabled:bg-slate-300 text-white rounded-xl text-xs font-semibold transition-colors"
           >
             <UserPlus className="w-4 h-4" />
-            Daftarkan Nasabah
+            {submitting ? 'Menyimpan...' : 'Daftarkan Nasabah'}
           </button>
 
           <div className="flex items-center gap-1.5 text-[11px] text-slate-400">

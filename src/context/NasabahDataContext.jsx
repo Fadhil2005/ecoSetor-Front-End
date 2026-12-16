@@ -1,7 +1,11 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   fetchNasabahBootstrap,
+  fetchNasabahVouchers,
   submitAddAccount,
+  submitClaimVoucher,
+  submitCreatePin,
+  submitUpdatePin,
   submitWithdrawal,
 } from '../services/nasabahService';
 import { useAuth } from './AuthContext';
@@ -13,64 +17,60 @@ export function NasabahDataProvider({ children }) {
   const [data, setData] = useState(null);
   const [withdrawals, setWithdrawals] = useState({});
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const refreshData = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!user) {
+        setData(null);
+        setWithdrawals({});
+        setLoading(false);
+        return;
+      }
+
+      if (!silent) setLoading(true);
+      setError('');
+      try {
+        const res = await fetchNasabahBootstrap(user);
+        setData(res);
+        if (res.withdrawals) {
+          setWithdrawals((prev) => ({ ...prev, ...res.withdrawals }));
+        }
+      } catch (err) {
+        console.error('Gagal memuat data nasabah:', err);
+        setError(err.message || 'Gagal memuat data nasabah.');
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [user]
+  );
 
   useEffect(() => {
-    let active = true;
-    fetchNasabahBootstrap().then((res) => {
-      if (!active) return;
-      // Sinkronkan identitas login dari AuthContext jika user baru aktivasi
-      if (user) {
-        res.profile.displayName = user.name || res.profile.displayName;
-        res.profile.nomorNasabah = user.nomorNasabah || res.profile.nomorNasabah;
-        res.profile.username = user.username || res.profile.username;
-        res.profile.branchName = user.branch || res.profile.branchName;
-      }
-      setData(res);
-      setLoading(false);
-    });
-    return () => {
-      active = false;
-    };
-  }, [user]);
+    refreshData();
+  }, [refreshData]);
 
-  const claimVoucher = (voucherId) => {
-    setData((prev) => {
-      if (!prev) return prev;
-      const target = prev.vouchers.claimable.find((v) => v.id === voucherId);
-      if (!target || !target.canClaim) return prev;
-
-      const claimed = {
-        ...target,
-        variant: 'solidGreen',
-        statusLabel: 'Aktif',
-        footerText: 'Diklaim hari ini. Berlaku sampai 30 Nov 2026.',
-      };
-
-      return {
-        ...prev,
-        vouchers: {
-          ...prev.vouchers,
-          mine: [claimed, ...prev.vouchers.mine],
-          claimable: prev.vouchers.claimable.filter((v) => v.id !== voucherId),
-        },
-      };
-    });
+  const claimVoucher = async (voucherId) => {
+    const res = await submitClaimVoucher(voucherId);
+    const updatedVouchers = await fetchNasabahVouchers();
+    setData((prev) => (prev ? { ...prev, vouchers: updatedVouchers } : prev));
+    return res;
   };
 
   const addAccount = async (payload) => {
     const created = await submitAddAccount(payload);
-    setData((prev) => ({
-      ...prev,
-      accounts: [...prev.accounts, created],
-    }));
+    setData((prev) =>
+      prev ? { ...prev, accounts: [...prev.accounts, created] } : prev
+    );
     return created;
   };
 
-  const updatePin = (newPin) => {
-    setData((prev) => ({
-      ...prev,
-      profile: { ...prev.profile, pin: newPin },
-    }));
+  const createPin = async ({ pin, confirmPin }) => {
+    return submitCreatePin({ pin, confirmPin });
+  };
+
+  const updatePin = async ({ oldPin, newPin, confirmPin }) => {
+    return submitUpdatePin({ oldPin, newPin, confirmPin });
   };
 
   const createWithdrawal = async ({ method, amount, pin }) => {
@@ -78,47 +78,52 @@ export function NasabahDataProvider({ children }) {
       method,
       amount,
       pin,
-      expectedPin: data.profile.pin,
-      currentSaldo: data.profile.saldo,
+      currentSaldo: data?.profile?.saldo ?? 0,
+      branchName: data?.profile?.branchName || 'Cabang EcoSetor',
     });
 
     setWithdrawals((prev) => ({ ...prev, [receipt.id]: receipt }));
-    setData((prev) => ({
-      ...prev,
-      profile: {
-        ...prev.profile,
-        saldo: receipt.remainingSaldo,
-      },
-      // Bagian yang diperbarui agar kompatibel penuh dengan N2 & N3
-      transactions: [
-        {
-          id: receipt.id,
-          type: 'pencairan',
-          subType: method.id === 'cash' ? 'cash' : 'bank',
-          kindLabel: method.id === 'cash' ? 'Tarik tunai' : 'Ke rekening',
-          title:
-            method.id === 'cash' ? 'Tarik tunai di cabang' : 'Pencairan ke rekening',
-          dateText: receipt.submittedAt,
-          shortDate: '23 Nov 2026',
-          periodMonths: 1,
-          subtitle: `${receipt.submittedAt} · ${receipt.shortDestination} (Diproses)`,
-          detailText:
-            method.id === 'cash'
-              ? 'Tarik tunai di cabang'
-              : `Ke rekening ${receipt.shortDestination}`,
-          destinationLabel: receipt.destinationLabel,
-          fee: receipt.fee,
-          receivedAmount: receipt.received,
-          amount: -receipt.amount,
-          balanceBefore: prev.profile.saldo,
-          balanceAfter: receipt.remainingSaldo,
-          status: 'Diproses',
-          recordedBy: 'Admin Pusat',
-          recordedRole: 'Admin',
+    setData((prev) => {
+      if (!prev) return prev;
+      const isCash = method.id === 'cash' || method.type === 'cash';
+      return {
+        ...prev,
+        profile: {
+          ...prev.profile,
+          saldo: receipt.remainingSaldo,
         },
-        ...prev.transactions,
-      ],
-    }));
+        transactions: [
+          {
+            id: receipt.id,
+            transaksiId: receipt.transaksiId,
+            type: 'pencairan',
+            subType: isCash ? 'cash' : 'bank',
+            kindLabel: isCash ? 'Tarik tunai' : 'Ke rekening',
+            title: isCash ? 'Tarik tunai di cabang' : 'Pencairan ke rekening',
+            dateText: receipt.submittedAt,
+            shortDate: 'Hari ini',
+            periodMonths: 1,
+            subtitle: `${receipt.submittedAt} · ${receipt.shortDestination} (${receipt.status})`,
+            detailText: isCash
+              ? receipt.destinationLabel
+              : `Ke rekening ${receipt.shortDestination}`,
+            destinationLabel: receipt.destinationLabel,
+            fee: receipt.fee,
+            receivedAmount: receipt.received,
+            amount: -receipt.amount,
+            balanceBefore: prev.profile.saldo,
+            balanceAfter: receipt.remainingSaldo,
+            status: receipt.status,
+            recordedBy: isCash ? 'Pengurus Cabang' : 'Admin Pusat',
+            recordedRole: isCash ? 'Pengurus' : 'Admin',
+          },
+          ...prev.transactions,
+        ],
+      };
+    });
+
+    // Sinkronkan ulang saldo & riwayat di latar belakang agar 100% sesuai database
+    refreshData({ silent: true });
 
     return receipt;
   };
@@ -128,9 +133,12 @@ export function NasabahDataProvider({ children }) {
       value={{
         data,
         loading,
+        error,
         withdrawals,
+        refreshData,
         claimVoucher,
         addAccount,
+        createPin,
         updatePin,
         createWithdrawal,
       }}
