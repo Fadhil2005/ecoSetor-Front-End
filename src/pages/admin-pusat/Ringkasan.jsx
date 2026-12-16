@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   MapPin,
@@ -9,21 +9,114 @@ import {
   Calendar,
   Package,
 } from 'lucide-react';
-import {
-  CABANG_LIST,
-  WEEKLY_WASTE_DATA,
-  WASTE_COMPOSITION,
-  formatRupiah,
-} from '../../mocks/adminPusatMock';
+import { fetchRingkasanAdmin } from '../../services/adminPusatService';
+import { formatRupiah } from '../../utils/formatters';
+
+const RENTANG_OPTIONS = [
+  { label: '4 minggu', weeks: 4 },
+  { label: '8 minggu', weeks: 8 },
+  { label: '3 bulan', weeks: 12 },
+];
+
+function getTodayLabel() {
+  return new Intl.DateTimeFormat('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date());
+}
 
 export default function Ringkasan() {
-  const [selectedCabang, setSelectedCabang] = useState('krajan');
-  const [rentangWaktu, setRentangWaktu] = useState('8 minggu');
+  const [selectedCabang, setSelectedCabang] = useState('all');
+  const [rentangWeeks, setRentangWeeks] = useState(8);
   const [modeBerat, setModeBerat] = useState('Grafik');
   const [modeUang, setModeUang] = useState('Grafik');
 
-  const cabangAktif =
-    CABANG_LIST.find((c) => c.id === selectedCabang) || CABANG_LIST[0];
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const loadRingkasan = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await fetchRingkasanAdmin({
+        cabangId: selectedCabang,
+        weeks: rentangWeeks,
+      });
+      setData(res);
+    } catch (err) {
+      console.error('Gagal memuat ringkasan:', err);
+      setError(err.message || 'Gagal memuat data ringkasan.');
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedCabang, rentangWeeks]);
+
+  useEffect(() => {
+    loadRingkasan();
+  }, [loadRingkasan]);
+
+  const cabangList = data?.cabangList || [];
+  const aktivitasPengurus = data?.aktivitasPengurus || [];
+  const trenMingguan = data?.trenMingguan || [];
+  const komposisiSampah = data?.komposisiSampah || [];
+  const vp = data?.voucherDanPencairan || {
+    voucher_terpakai: 0,
+    bonus_dibayar: 0,
+    pengajuan_pencairan: 0,
+    nominal_pencairan: 0,
+    perlu_persetujuan: 0,
+  };
+
+  const selectedCabangObj = useMemo(() => {
+    if (selectedCabang === 'all') return null;
+    return cabangList.find((c) => c.id === selectedCabang) || null;
+  }, [cabangList, selectedCabang]);
+
+  const nasabahSummary = useMemo(() => {
+    if (selectedCabangObj) {
+      return {
+        aktif: selectedCabangObj.nasabahAktif,
+        nonaktif: selectedCabangObj.nasabahNonaktif + selectedCabangObj.nasabahMenunggu,
+        totalSaldo: selectedCabangObj.totalSaldo,
+      };
+    }
+    return cabangList.reduce(
+      (acc, c) => ({
+        aktif: acc.aktif + c.nasabahAktif,
+        nonaktif: acc.nonaktif + c.nasabahNonaktif + c.nasabahMenunggu,
+        totalSaldo: acc.totalSaldo + c.totalSaldo,
+      }),
+      { aktif: 0, nonaktif: 0, totalSaldo: 0 }
+    );
+  }, [cabangList, selectedCabangObj]);
+
+  const totalNasabahAktifSemuaCabang = useMemo(
+    () => cabangList.reduce((sum, c) => sum + c.nasabahAktif, 0),
+    [cabangList]
+  );
+
+  const maxBerat = useMemo(
+    () => Math.max(1, ...trenMingguan.map((w) => w.berat)),
+    [trenMingguan]
+  );
+
+  const maxNominal = useMemo(
+    () =>
+      Math.max(
+        1,
+        ...trenMingguan.map((w) => Math.max(w.setoranRp, w.penarikanRp))
+      ),
+    [trenMingguan]
+  );
+
+  const rentangLabel =
+    RENTANG_OPTIONS.find((r) => r.weeks === rentangWeeks)?.label || '8 minggu';
+  const scopeLabel = selectedCabangObj ? selectedCabangObj.nama : 'Semua cabang';
+  const selisihSaldoPeriode =
+    (data?.totalSetoranRpPeriode || 0) - (data?.totalPenarikanRpPeriode || 0);
 
   const getBadgeStyle = (tipe) => {
     if (tipe === 'open') return 'bg-emerald-100 text-emerald-800';
@@ -31,13 +124,36 @@ export default function Ringkasan() {
     return 'bg-slate-100 text-slate-600';
   };
 
+  if (loading && !data) {
+    return (
+      <div className="py-16 text-center text-sm text-slate-500">
+        Memuat ringkasan operasional EcoSetor...
+      </div>
+    );
+  }
+
+  if (error && !data) {
+    return (
+      <div className="bg-white rounded-2xl border border-red-200 p-6 text-center space-y-3">
+        <p className="text-sm text-red-600 font-medium">{error}</p>
+        <button
+          type="button"
+          onClick={loadRingkasan}
+          className="px-4 py-2 rounded-xl bg-[#123721] text-white text-xs font-semibold"
+        >
+          Muat ulang
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Ringkasan EcoSetor</h1>
-          <p className="text-sm text-slate-500 mt-0.5">Senin, 23 November 2026</p>
+          <p className="text-sm text-slate-500 mt-0.5">{getTodayLabel()}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -48,7 +164,8 @@ export default function Ringkasan() {
               onChange={(e) => setSelectedCabang(e.target.value)}
               className="pl-9 pr-8 py-2 bg-white border border-slate-200 rounded-xl text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
             >
-              {CABANG_LIST.map((c) => (
+              <option value="all">Semua cabang</option>
+              {cabangList.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.nama}
                 </option>
@@ -72,77 +189,76 @@ export default function Ringkasan() {
         <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
             <h2 className="font-bold text-slate-900">
-              Kegiatan hari ini di {cabangAktif.nama}
+              Kegiatan hari ini di {scopeLabel}
             </h2>
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-medium">
               <Clock className="w-3.5 h-3.5" />
-              Buka, {cabangAktif.jamBuka} sampai {cabangAktif.jamTutup}
+              {selectedCabangObj
+                ? selectedCabangObj.statusAktif
+                  ? 'Cabang aktif'
+                  : 'Cabang nonaktif'
+                : `${cabangList.filter((c) => c.statusAktif).length} cabang aktif`}
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 divide-y md:divide-y-0 md:divide-x divide-slate-100">
-            {/* Pengurus 1 */}
-            <div className="pt-2 md:pt-0">
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-9 h-9 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center justify-center">
-                  RW
-                </div>
-                <div>
-                  <div className="text-sm font-semibold text-slate-900">Bu Ratna Wulandari</div>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[11px] font-medium">
-                    Pengurus
-                  </span>
-                </div>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <div className="text-lg font-bold text-slate-900">14</div>
-                  <div className="text-xs text-slate-500">setoran</div>
-                </div>
-                <div>
-                  <div className="text-lg font-bold text-slate-900">71,6 kg</div>
-                  <div className="text-xs text-slate-500">ditimbang</div>
-                </div>
-                <div>
-                  <div className="text-lg font-bold text-slate-900">Rp176.300</div>
-                  <div className="text-xs text-slate-500">nilai setoran</div>
-                </div>
-              </div>
-              <div className="mt-4 flex items-center gap-1.5 text-xs text-slate-400">
-                <Clock className="w-3.5 h-3.5" />
-                Terakhir mencatat pukul 10.21
-              </div>
+          {aktivitasPengurus.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
+              Belum ada pengurus aktif yang terdaftar untuk {scopeLabel}.
             </div>
-
-            {/* Pengurus 2 */}
-            <div className="pt-4 md:pt-0 md:pl-6">
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-9 h-9 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center justify-center">
-                  ES
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 divide-y md:divide-y-0 md:divide-x divide-slate-100">
+              {aktivitasPengurus.slice(0, 2).map((pg, idx) => (
+                <div key={pg.id} className={idx === 1 ? 'pt-4 md:pt-0 md:pl-6' : 'pt-2 md:pt-0'}>
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="w-9 h-9 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center justify-center shrink-0">
+                      {pg.inisial}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 truncate">
+                        {pg.nama}
+                      </div>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[11px] font-medium">
+                        Pengurus · {pg.namaCabang}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <div className="text-lg font-bold text-slate-900">{pg.jumlahSetoran}</div>
+                      <div className="text-xs text-slate-500">setoran</div>
+                    </div>
+                    <div>
+                      <div className="text-lg font-bold text-slate-900">
+                        {pg.totalBeratKg.toFixed(1).replace('.', ',')} kg
+                      </div>
+                      <div className="text-xs text-slate-500">ditimbang</div>
+                    </div>
+                    <div>
+                      <div className="text-lg font-bold text-slate-900">
+                        {formatRupiah(pg.totalNilaiSetoran)}
+                      </div>
+                      <div className="text-xs text-slate-500">nilai setoran</div>
+                    </div>
+                  </div>
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5" />
+                      {pg.terakhirSetoran
+                        ? `Terakhir mencatat pukul ${pg.terakhirSetoran}`
+                        : pg.terakhirPenarikan
+                          ? `Terakhir memproses pukul ${pg.terakhirPenarikan}`
+                          : 'Belum ada transaksi hari ini'}
+                    </span>
+                    {pg.jumlahPenarikan > 0 && (
+                      <span className="text-amber-700 font-medium">
+                        {pg.jumlahPenarikan} tarik tunai ({formatRupiah(pg.totalPenarikan)})
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <div className="text-sm font-semibold text-slate-900">Bu Endang Sari</div>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[11px] font-medium">
-                    Pengurus
-                  </span>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <div className="text-lg font-bold text-slate-900">2</div>
-                  <div className="text-xs text-slate-500">penarikan</div>
-                </div>
-                <div>
-                  <div className="text-lg font-bold text-slate-900">Rp130.000</div>
-                  <div className="text-xs text-slate-500">dibayar tunai</div>
-                </div>
-              </div>
-              <div className="mt-4 flex items-center gap-1.5 text-xs text-slate-400">
-                <Clock className="w-3.5 h-3.5" />
-                Terakhir memproses pukul 10.14
-              </div>
+              ))}
             </div>
-          </div>
+          )}
         </div>
 
         {/* Nasabah Card */}
@@ -157,17 +273,20 @@ export default function Ringkasan() {
 
             <div className="flex items-baseline gap-6 mb-3">
               <div>
-                <div className="text-3xl font-bold text-slate-900">{cabangAktif.nasabahAktif}</div>
+                <div className="text-3xl font-bold text-slate-900">{nasabahSummary.aktif}</div>
                 <div className="text-xs text-slate-500 mt-0.5">aktif</div>
               </div>
               <div>
-                <div className="text-xl font-bold text-slate-800">{cabangAktif.nasabahNonaktif}</div>
-                <div className="text-xs text-slate-500 mt-0.5">nonaktif</div>
+                <div className="text-xl font-bold text-slate-800">{nasabahSummary.nonaktif}</div>
+                <div className="text-xs text-slate-500 mt-0.5">nonaktif / menunggu</div>
               </div>
             </div>
 
             <p className="text-xs text-slate-500">
-              Total saldo semua nasabah {formatRupiah(cabangAktif.totalSaldo)}
+              Total saldo nasabah ({scopeLabel}):{' '}
+              <span className="font-semibold text-slate-700">
+                {formatRupiah(nasabahSummary.totalSaldo)}
+              </span>
             </p>
           </div>
 
@@ -187,7 +306,9 @@ export default function Ringkasan() {
           <div className="flex items-start justify-between mb-4">
             <div>
               <h2 className="font-bold text-slate-900">Semua cabang minggu ini</h2>
-              <p className="text-xs text-slate-500 mt-0.5">410 nasabah aktif di 4 cabang</p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {totalNasabahAktifSemuaCabang} nasabah aktif di {cabangList.length} cabang
+              </p>
             </div>
             <Link
               to="/admin-pusat/cabang"
@@ -198,68 +319,84 @@ export default function Ringkasan() {
             </Link>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-100 text-[11px] font-medium text-slate-400">
-                  <th className="py-2.5">Cabang</th>
-                  <th className="py-2.5 text-right">Nasabah aktif</th>
-                  <th className="py-2.5 text-right">Setoran</th>
-                  <th className="py-2.5 text-right">Hari ini</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {CABANG_LIST.map((cab) => (
-                  <tr key={cab.id} className="hover:bg-slate-50/70">
-                    <td className="py-3 pr-3">
-                      <div className="font-semibold text-slate-800">{cab.nama}</div>
-                      <div className="text-xs text-slate-400">{cab.alamat}</div>
-                    </td>
-                    <td className="py-3 text-right font-medium text-slate-700">{cab.nasabahAktif}</td>
-                    <td className="py-3 text-right font-semibold text-slate-800">
-                      {cab.setoranHariIni.toFixed(1).replace('.', ',')} kg
-                    </td>
-                    <td className="py-3 text-right">
-                      <span
-                        className={`inline-block px-2.5 py-1 rounded-full text-xs font-medium ${getBadgeStyle(
-                          cab.statusTipe
-                        )}`}
-                      >
-                        {cab.statusHariIni}
-                      </span>
-                    </td>
+          {cabangList.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-400">
+              Belum ada data cabang terdaftar.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-100 text-[11px] font-medium text-slate-400">
+                    <th className="py-2.5">Cabang</th>
+                    <th className="py-2.5 text-right">Nasabah aktif</th>
+                    <th className="py-2.5 text-right">Setoran minggu ini</th>
+                    <th className="py-2.5 text-right">Status</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {cabangList.map((cab) => (
+                    <tr key={cab.id} className="hover:bg-slate-50/70">
+                      <td className="py-3 pr-3">
+                        <div className="font-semibold text-slate-800">{cab.nama}</div>
+                        <div className="text-xs text-slate-400">{cab.alamat}</div>
+                      </td>
+                      <td className="py-3 text-right font-medium text-slate-700">
+                        {cab.nasabahAktif}
+                      </td>
+                      <td className="py-3 text-right font-semibold text-slate-800">
+                        {cab.setoranMingguIniKg.toFixed(1).replace('.', ',')} kg
+                      </td>
+                      <td className="py-3 text-right">
+                        <span
+                          className={`inline-block px-2.5 py-1 rounded-full text-xs font-medium ${getBadgeStyle(
+                            cab.statusTipe
+                          )}`}
+                        >
+                          {cab.statusHariIni}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
         {/* Voucher dan pencairan */}
         <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs flex flex-col justify-between">
           <div>
             <h2 className="font-bold text-slate-900">Voucher dan pencairan</h2>
-            <p className="text-xs text-slate-400 mt-0.5 mb-4">Minggu ini di {cabangAktif.nama}</p>
+            <p className="text-xs text-slate-400 mt-0.5 mb-4">Minggu ini di {scopeLabel}</p>
 
             <div className="divide-y divide-slate-100 text-sm">
               <div className="py-3 flex items-center justify-between">
                 <span className="text-slate-600">Voucher terpakai</span>
-                <span className="font-bold text-slate-900">9 kali</span>
+                <span className="font-bold text-slate-900">{vp.voucher_terpakai} kali</span>
               </div>
               <div className="py-3 flex items-center justify-between">
                 <span className="text-slate-600">Bonus dibayar</span>
-                <span className="font-bold text-slate-900">Rp6.250</span>
+                <span className="font-bold text-slate-900">
+                  {formatRupiah(vp.bonus_dibayar)}
+                </span>
               </div>
               <div className="py-3 flex items-center justify-between">
                 <span className="text-slate-600">Pengajuan pencairan</span>
-                <span className="font-bold text-slate-900">5 kali, Rp915.000</span>
+                <span className="font-bold text-slate-900">
+                  {vp.pengajuan_pencairan} kali, {formatRupiah(vp.nominal_pencairan)}
+                </span>
               </div>
               <div className="py-3 flex items-center justify-between">
                 <span className="text-slate-600">Perlu persetujuan</span>
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 text-xs font-semibold">
-                  <Clock className="w-3 h-3" />
-                  Perlu persetujuan
-                </span>
+                {vp.perlu_persetujuan > 0 ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 text-xs font-semibold">
+                    <Clock className="w-3 h-3" />
+                    {vp.perlu_persetujuan} pengajuan
+                  </span>
+                ) : (
+                  <span className="text-xs font-semibold text-emerald-700">Semua beres</span>
+                )}
               </div>
             </div>
           </div>
@@ -277,23 +414,26 @@ export default function Ringkasan() {
       {/* Filter Timeframe */}
       <div className="flex flex-wrap items-center gap-3">
         <div className="inline-flex bg-white p-1 rounded-xl border border-slate-200/80">
-          {['4 minggu', '8 minggu', '3 bulan'].map((opt) => (
+          {RENTANG_OPTIONS.map((opt) => (
             <button
-              key={opt}
-              onClick={() => setRentangWaktu(opt)}
+              key={opt.weeks}
+              type="button"
+              onClick={() => setRentangWeeks(opt.weeks)}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                rentangWaktu === opt
+                rentangWeeks === opt.weeks
                   ? 'bg-emerald-50 text-emerald-800'
                   : 'text-slate-500 hover:text-slate-800'
               }`}
             >
-              {opt}
+              {opt.label}
             </button>
           ))}
         </div>
         <div className="inline-flex items-center gap-1.5 text-xs text-slate-500">
           <Calendar className="w-3.5 h-3.5" />
-          <span>8 minggu terakhir (5 Okt sampai 23 Nov 2026)</span>
+          <span>
+            {rentangLabel} terakhir ({data?.rangeLabel || '-'})
+          </span>
         </div>
       </div>
 
@@ -302,9 +442,11 @@ export default function Ringkasan() {
         <div className="bg-[#164A2C] text-white rounded-2xl p-6 flex flex-col justify-between relative overflow-hidden min-h-[230px]">
           <div>
             <div className="text-sm text-emerald-100/85 font-medium">Sampah terkumpul</div>
-            <div className="text-4xl font-bold mt-2 tracking-tight">572,9 kg</div>
+            <div className="text-4xl font-bold mt-2 tracking-tight">
+              {(data?.totalBeratPeriode || 0).toFixed(1).replace('.', ',')} kg
+            </div>
             <div className="text-xs text-emerald-200/80 mt-1.5">
-              dari 101 setoran dalam {rentangWaktu}
+              dari {data?.totalSetoranCountPeriode || 0} setoran dalam {rentangLabel}
             </div>
           </div>
           <div className="self-end mt-6 w-16 h-16 rounded-2xl bg-white/10 flex items-center justify-center">
@@ -324,9 +466,12 @@ export default function Ringkasan() {
               {['Grafik', 'Tabel'].map((m) => (
                 <button
                   key={m}
+                  type="button"
                   onClick={() => setModeBerat(m)}
                   className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
-                    modeBerat === m ? 'bg-emerald-50 text-emerald-800 shadow-2xs' : 'text-slate-500'
+                    modeBerat === m
+                      ? 'bg-emerald-50 text-emerald-800 shadow-2xs'
+                      : 'text-slate-500'
                   }`}
                 >
                   {m}
@@ -336,54 +481,70 @@ export default function Ringkasan() {
           </div>
 
           {modeBerat === 'Grafik' ? (
-            <div className="h-48 flex items-end justify-between gap-3 pt-6 px-2 border-b border-slate-100">
-              {WEEKLY_WASTE_DATA.map((item) => {
-                const heightPct = Math.round((item.berat / 100) * 100);
-                return (
-                  <div key={item.minggu} className="flex-1 flex flex-col items-center h-full justify-end">
-                    {(item.berat === 79.3 || item.berjalan) && (
-                      <span className="text-[11px] font-semibold text-slate-700 mb-1">
-                        {item.berat.toFixed(1).replace('.', ',')} kg
-                      </span>
-                    )}
+            <>
+              <div className="h-48 flex items-end justify-between gap-2 sm:gap-3 pt-6 px-2 border-b border-slate-100">
+                {trenMingguan.map((item) => {
+                  const heightPct =
+                    item.berat > 0
+                      ? Math.max(6, Math.round((item.berat / maxBerat) * 100))
+                      : 0;
+                  const showLabel =
+                    item.berat > 0 && (item.berat === maxBerat || item.berjalan);
+                  return (
                     <div
-                      style={{ height: `${heightPct}%` }}
-                      className={`w-3.5 sm:w-4 rounded-t-md transition-all ${
-                        item.berjalan ? 'bg-emerald-300' : 'bg-[#267A47]'
-                      }`}
-                    />
+                      key={item.weekStart}
+                      className="flex-1 flex flex-col items-center h-full justify-end"
+                      title={`${item.minggu}: ${item.berat.toFixed(1).replace('.', ',')} kg`}
+                    >
+                      {showLabel && (
+                        <span className="text-[10px] sm:text-[11px] font-semibold text-slate-700 mb-1 whitespace-nowrap">
+                          {item.berat.toFixed(1).replace('.', ',')} kg
+                        </span>
+                      )}
+                      <div
+                        style={{ height: `${heightPct}%` }}
+                        className={`w-3 sm:w-4 rounded-t-md transition-all ${
+                          item.berjalan ? 'bg-emerald-300' : 'bg-[#267A47]'
+                        }`}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex justify-between gap-2 sm:gap-3 px-2 pt-2 text-[10px] sm:text-[11px] text-slate-400">
+                {trenMingguan.map((item) => (
+                  <div key={item.weekStart} className="flex-1 text-center leading-tight">
+                    {item.minggu}
+                    {item.berjalan && <div className="text-[10px]">berjalan</div>}
                   </div>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            </>
           ) : (
             <table className="w-full text-xs text-left">
               <thead>
                 <tr className="border-b text-slate-400">
                   <th className="py-2">Minggu</th>
+                  <th className="py-2 text-right">Setoran</th>
                   <th className="py-2 text-right">Berat Terkumpul</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {WEEKLY_WASTE_DATA.map((item) => (
-                  <tr key={item.minggu}>
-                    <td className="py-1.5 font-medium">{item.minggu}</td>
-                    <td className="py-1.5 text-right font-semibold">{item.berat} kg</td>
+                {trenMingguan.map((item) => (
+                  <tr key={item.weekStart}>
+                    <td className="py-1.5 font-medium">
+                      {item.minggu} {item.berjalan ? '(berjalan)' : ''}
+                    </td>
+                    <td className="py-1.5 text-right text-slate-600">
+                      {item.jumlahSetoran} kali
+                    </td>
+                    <td className="py-1.5 text-right font-semibold">
+                      {item.berat.toFixed(1).replace('.', ',')} kg
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          )}
-
-          {modeBerat === 'Grafik' && (
-            <div className="flex justify-between gap-3 px-2 pt-2 text-[11px] text-slate-400">
-              {WEEKLY_WASTE_DATA.map((item) => (
-                <div key={item.minggu} className="flex-1 text-center leading-tight">
-                  {item.minggu}
-                  {item.berjalan && <div className="text-[10px]">berjalan</div>}
-                </div>
-              ))}
-            </div>
           )}
         </div>
       </div>
@@ -395,16 +556,24 @@ export default function Ringkasan() {
             <div>
               <h2 className="font-bold text-slate-900">Uang setoran dan penarikan</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Setoran Rp1.374.600, penarikan Rp765.000. Saldo nasabah bertambah +Rp609.600.
+                Setoran {formatRupiah(data?.totalSetoranRpPeriode || 0)}, penarikan{' '}
+                {formatRupiah(data?.totalPenarikanRpPeriode || 0)}. Selisih saldo{' '}
+                {selisihSaldoPeriode >= 0
+                  ? `+${formatRupiah(selisihSaldoPeriode)}`
+                  : `−${formatRupiah(Math.abs(selisihSaldoPeriode))}`}
+                .
               </p>
             </div>
             <div className="inline-flex bg-slate-100 p-0.5 rounded-lg">
               {['Grafik', 'Tabel'].map((m) => (
                 <button
                   key={m}
+                  type="button"
                   onClick={() => setModeUang(m)}
                   className={`px-3 py-1 rounded-md text-xs font-semibold ${
-                    modeUang === m ? 'bg-emerald-50 text-emerald-800 shadow-2xs' : 'text-slate-500'
+                    modeUang === m
+                      ? 'bg-emerald-50 text-emerald-800 shadow-2xs'
+                      : 'text-slate-500'
                   }`}
                 >
                   {m}
@@ -426,21 +595,33 @@ export default function Ringkasan() {
 
           {modeUang === 'Grafik' ? (
             <>
-              <div className="h-44 flex items-end justify-between gap-3 pt-4 px-2 border-b border-slate-100">
-                {WEEKLY_WASTE_DATA.map((item) => {
-                  const hSetor = Math.round((item.setoranRp / 200000) * 100);
-                  const hTarik = Math.round((item.penarikanRp / 200000) * 100);
+              <div className="h-44 flex items-end justify-between gap-2 sm:gap-3 pt-4 px-2 border-b border-slate-100">
+                {trenMingguan.map((item) => {
+                  const hSetor =
+                    item.setoranRp > 0
+                      ? Math.max(6, Math.round((item.setoranRp / maxNominal) * 100))
+                      : 0;
+                  const hTarik =
+                    item.penarikanRp > 0
+                      ? Math.max(6, Math.round((item.penarikanRp / maxNominal) * 100))
+                      : 0;
                   return (
-                    <div key={item.minggu} className="flex-1 flex items-end justify-center gap-1 h-full">
+                    <div
+                      key={item.weekStart}
+                      className="flex-1 flex items-end justify-center gap-1 h-full"
+                      title={`${item.minggu} — Setoran: ${formatRupiah(
+                        item.setoranRp
+                      )}, Penarikan: ${formatRupiah(item.penarikanRp)}`}
+                    >
                       <div
                         style={{ height: `${hSetor}%` }}
-                        className={`w-2.5 rounded-t-xs ${
+                        className={`w-2 sm:w-2.5 rounded-t-xs ${
                           item.berjalan ? 'bg-emerald-300' : 'bg-[#267A47]'
                         }`}
                       />
                       <div
                         style={{ height: `${hTarik}%` }}
-                        className={`w-2.5 rounded-t-xs ${
+                        className={`w-2 sm:w-2.5 rounded-t-xs ${
                           item.berjalan ? 'bg-amber-200' : 'bg-[#EAB308]'
                         }`}
                       />
@@ -448,9 +629,9 @@ export default function Ringkasan() {
                   );
                 })}
               </div>
-              <div className="flex justify-between gap-3 px-2 pt-2 text-[11px] text-slate-400">
-                {WEEKLY_WASTE_DATA.map((item) => (
-                  <div key={item.minggu} className="flex-1 text-center">
+              <div className="flex justify-between gap-2 sm:gap-3 px-2 pt-2 text-[10px] sm:text-[11px] text-slate-400">
+                {trenMingguan.map((item) => (
+                  <div key={item.weekStart} className="flex-1 text-center">
                     {item.minggu}
                   </div>
                 ))}
@@ -466,8 +647,8 @@ export default function Ringkasan() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {WEEKLY_WASTE_DATA.map((item) => (
-                  <tr key={item.minggu}>
+                {trenMingguan.map((item) => (
+                  <tr key={item.weekStart}>
                     <td className="py-1.5 font-medium">{item.minggu}</td>
                     <td className="py-1.5 text-right">{formatRupiah(item.setoranRp)}</td>
                     <td className="py-1.5 text-right">{formatRupiah(item.penarikanRp)}</td>
@@ -481,29 +662,38 @@ export default function Ringkasan() {
         {/* Komposisi sampah */}
         <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
           <h2 className="font-bold text-slate-900">Komposisi sampah</h2>
-          <p className="text-xs text-slate-400 mt-0.5 mb-5">Berat per kategori, total 572,9 kg</p>
+          <p className="text-xs text-slate-400 mt-0.5 mb-5">
+            Berat per kategori, total{' '}
+            {(data?.totalBeratPeriode || 0).toFixed(1).replace('.', ',')} kg
+          </p>
 
-          <div className="space-y-4">
-            {WASTE_COMPOSITION.map((w) => (
-              <div key={w.kategori}>
-                <div className="flex items-center justify-between text-xs mb-1.5">
-                  <span className="font-medium text-slate-700">{w.kategori}</span>
-                  <div>
-                    <span className="font-bold text-slate-900">
-                      {w.berat.toFixed(1).replace('.', ',')} kg
-                    </span>
-                    <span className="text-slate-400 ml-1.5">{w.persen}%</span>
+          {komposisiSampah.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
+              Belum ada setoran sampah dalam {rentangLabel} terakhir.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {komposisiSampah.map((w) => (
+                <div key={w.id}>
+                  <div className="flex items-center justify-between text-xs mb-1.5">
+                    <span className="font-medium text-slate-700">{w.kategori}</span>
+                    <div>
+                      <span className="font-bold text-slate-900">
+                        {w.berat.toFixed(1).replace('.', ',')} kg
+                      </span>
+                      <span className="text-slate-400 ml-1.5">{w.persen}%</span>
+                    </div>
+                  </div>
+                  <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div
+                      style={{ width: `${Math.min(100, Math.max(4, w.persen))}%` }}
+                      className="h-full bg-[#267A47] rounded-full"
+                    />
                   </div>
                 </div>
-                <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                  <div
-                    style={{ width: `${w.persen * 2}%` }}
-                    className="h-full bg-[#267A47] rounded-full"
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

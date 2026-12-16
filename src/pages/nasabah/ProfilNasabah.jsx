@@ -22,12 +22,13 @@ import NasabahLayout, { NasabahPageBanner } from '../../layouts/NasabahLayout';
 import { useNasabahData } from '../../context/NasabahDataContext';
 import { useAuth } from '../../context/AuthContext';
 import { getInitial } from '../../utils/formatters';
+import { submitChangePassword } from '../../services/nasabahService';
 
 const BANK_OPTIONS = ['BRI', 'BCA', 'BNI', 'Mandiri', 'BSI'];
 const EWALLET_OPTIONS = ['DANA', 'GoPay', 'OVO', 'ShopeePay'];
 
 export default function ProfilNasabah() {
-  const { data, loading, addAccount, updatePin } = useNasabahData();
+  const { data, loading, addAccount, createPin, updatePin } = useNasabahData();
   const { logout } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -39,13 +40,18 @@ export default function ProfilNasabah() {
   const [accType, setAccType] = useState('ewallet'); // 'bank' | 'ewallet'
   const [provider, setProvider] = useState('DANA');
   const [accNumber, setAccNumber] = useState('');
-  const [ownerName, setOwnerName] = useState('Sumarni');
+  const [ownerName, setOwnerName] = useState('');
   const [accLoading, setAccLoading] = useState(false);
+  const [accError, setAccError] = useState('');
 
-  // Modal Ubah PIN
+  // Modal Buat / Ubah PIN
   const [showPinModal, setShowPinModal] = useState(false);
+  const [pinMode, setPinMode] = useState('create'); // 'create' | 'update'
   const [oldPin, setOldPin] = useState('');
   const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [showPinText, setShowPinText] = useState(false);
+  const [pinLoading, setPinLoading] = useState(false);
   const [pinMsg, setPinMsg] = useState({ type: '', text: '' });
 
   // Form Ubah Password
@@ -53,6 +59,7 @@ export default function ProfilNasabah() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPwd, setShowPwd] = useState({ old: false, next: false, confirm: false });
+  const [pwdLoading, setPwdLoading] = useState(false);
   const [pwdFeedback, setPwdFeedback] = useState({ type: '', text: '' });
 
   if (loading || !data) {
@@ -66,15 +73,18 @@ export default function ProfilNasabah() {
   }
 
   const { profile, accounts } = data;
+  const effectiveOwnerName = ownerName || profile.fullName;
 
   const openAccountModal = () => {
     setOwnerName(profile.fullName);
     setAccNumber('');
+    setAccError('');
     setShowAccountModal(true);
   };
 
   const closeAccountModal = () => {
     setShowAccountModal(false);
+    setAccError('');
     if (searchParams.has('tambahRekening')) {
       searchParams.delete('tambahRekening');
       setSearchParams(searchParams, { replace: true });
@@ -88,23 +98,97 @@ export default function ProfilNasabah() {
 
   const handleAddAccountSubmit = async (e) => {
     e.preventDefault();
-    if (!accNumber.trim() || !ownerName.trim()) return;
+    const finalOwner = effectiveOwnerName.trim();
+    if (!accNumber.trim() || !finalOwner) return;
+
     setAccLoading(true);
+    setAccError('');
     try {
       await addAccount({
         type: accType,
         provider,
         number: accNumber.trim(),
-        ownerName: ownerName.trim(),
+        ownerName: finalOwner,
       });
       closeAccountModal();
+    } catch (err) {
+      setAccError(err.message || 'Gagal menambahkan rekening.');
     } finally {
       setAccLoading(false);
     }
   };
 
-  const handleSavePassword = (e) => {
+  const openPinModal = () => {
+    setPinMode(profile.hasPin ? 'update' : 'create');
+    setOldPin('');
+    setNewPin('');
+    setConfirmPin('');
+    setShowPinText(false);
+    setPinMsg({ type: '', text: '' });
+    setShowPinModal(true);
+  };
+
+  const handleSwitchPinMode = (mode) => {
+    setPinMode(mode);
+    setOldPin('');
+    setNewPin('');
+    setConfirmPin('');
+    setPinMsg({ type: '', text: '' });
+  };
+
+  const handleSavePin = async (e) => {
     e.preventDefault();
+    setPinMsg({ type: '', text: '' });
+
+    if (pinMode === 'update' && !/^\d{6}$/.test(oldPin)) {
+      setPinMsg({ type: 'error', text: 'PIN lama harus tepat 6 angka.' });
+      return;
+    }
+    if (!/^\d{6}$/.test(newPin)) {
+      setPinMsg({ type: 'error', text: 'PIN baru harus tepat 6 angka.' });
+      return;
+    }
+    if (newPin !== confirmPin) {
+      setPinMsg({ type: 'error', text: 'Konfirmasi PIN tidak cocok.' });
+      return;
+    }
+
+    setPinLoading(true);
+    try {
+      const res =
+        pinMode === 'create'
+          ? await createPin({ pin: newPin, confirmPin })
+          : await updatePin({ oldPin, newPin, confirmPin });
+
+      setPinMsg({
+        type: 'success',
+        text:
+          res?.message ||
+          (pinMode === 'create'
+            ? 'PIN transaksi berhasil dibuat.'
+            : 'PIN transaksi berhasil diubah.'),
+      });
+      setOldPin('');
+      setNewPin('');
+      setConfirmPin('');
+      setTimeout(() => {
+        setShowPinModal(false);
+        setPinMsg({ type: '', text: '' });
+      }, 1000);
+    } catch (err) {
+      setPinMsg({
+        type: 'error',
+        text: err.message || 'Gagal menyimpan PIN transaksi.',
+      });
+    } finally {
+      setPinLoading(false);
+    }
+  };
+
+  const handleSavePassword = async (e) => {
+    e.preventDefault();
+    setPwdFeedback({ type: '', text: '' });
+
     if (!oldPassword || !newPassword || !confirmPassword) {
       setPwdFeedback({ type: 'error', text: 'Lengkapi semua kolom password.' });
       return;
@@ -117,30 +201,36 @@ export default function ProfilNasabah() {
       setPwdFeedback({ type: 'error', text: 'Konfirmasi password baru tidak cocok.' });
       return;
     }
-    setPwdFeedback({ type: 'success', text: 'Password berhasil diperbarui (mode demo).' });
-    setOldPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
-  };
+    if (oldPassword === newPassword) {
+      setPwdFeedback({
+        type: 'error',
+        text: 'Password baru harus berbeda dari password lama.',
+      });
+      return;
+    }
 
-  const handleSavePin = (e) => {
-    e.preventDefault();
-    if (oldPin !== profile.pin) {
-      setPinMsg({ type: 'error', text: `PIN lama salah (PIN demo saat ini: ${profile.pin}).` });
-      return;
+    setPwdLoading(true);
+    try {
+      const res = await submitChangePassword({
+        oldPassword,
+        newPassword,
+        confirmPassword,
+      });
+      setPwdFeedback({
+        type: 'success',
+        text: res?.message || 'Password berhasil diubah.',
+      });
+      setOldPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+    } catch (err) {
+      setPwdFeedback({
+        type: 'error',
+        text: err.message || 'Gagal mengubah password.',
+      });
+    } finally {
+      setPwdLoading(false);
     }
-    if (!/^\d{6}$/.test(newPin)) {
-      setPinMsg({ type: 'error', text: 'PIN baru harus tepat 6 angka.' });
-      return;
-    }
-    updatePin(newPin);
-    setPinMsg({ type: 'success', text: 'PIN transaksi berhasil diubah.' });
-    setOldPin('');
-    setNewPin('');
-    setTimeout(() => {
-      setShowPinModal(false);
-      setPinMsg({ type: '', text: '' });
-    }, 900);
   };
 
   const handleLogout = () => {
@@ -175,7 +265,7 @@ export default function ProfilNasabah() {
                 {profile.status}
               </span>
               <span className="text-xs sm:text-sm text-emerald-100/80">
-                Nasabah {profile.branchName} sejak {profile.joinedAt}
+                Nasabah {profile.branchName}
               </span>
             </div>
           </div>
@@ -239,52 +329,60 @@ export default function ProfilNasabah() {
               </button>
             </div>
 
-            <div className="space-y-3">
-              {accounts.map((acc) => {
-                const isVerified = acc.status === 'verified';
-                return (
-                  <div
-                    key={acc.id}
-                    className="p-4 rounded-xl border border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-3.5">
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+            {accounts.length === 0 ? (
+              <p className="text-xs text-gray-500 py-4 text-center border border-dashed border-gray-200 rounded-xl">
+                Belum ada rekening atau e-wallet terdaftar. Klik <strong>Tambah</strong> untuk mengajukan.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {accounts.map((acc) => {
+                  const isVerified = acc.status === 'verified';
+                  return (
+                    <div
+                      key={acc.id}
+                      className="p-4 rounded-xl border border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                            isVerified
+                              ? 'bg-eco-soft text-eco-primary'
+                              : 'bg-gray-100 text-gray-600'
+                          }`}
+                        >
+                          {acc.type === 'bank' ? (
+                            <Landmark className="w-5 h-5" />
+                          ) : (
+                            <Smartphone className="w-5 h-5" />
+                          )}
+                        </div>
+                        <div>
+                          <p className="text-sm font-bold text-gray-900">{acc.maskedNumber}</p>
+                          <p className="text-xs text-gray-500 mt-0.5">{acc.subtitleProfile}</p>
+                        </div>
+                      </div>
+
+                      <span
+                        className={`inline-flex items-center gap-1 self-start sm:self-center px-2.5 py-1 rounded-full text-xs font-semibold shrink-0 ${
                           isVerified
                             ? 'bg-eco-soft text-eco-primary'
-                            : 'bg-gray-100 text-gray-600'
+                            : acc.status === 'rejected'
+                              ? 'bg-red-50 text-red-700 border border-red-200'
+                              : 'bg-amber-50 text-amber-800 border border-amber-200/80'
                         }`}
                       >
-                        {acc.type === 'bank' ? (
-                          <Landmark className="w-5 h-5" />
+                        {isVerified ? (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
                         ) : (
-                          <Smartphone className="w-5 h-5" />
+                          <Clock className="w-3.5 h-3.5" />
                         )}
-                      </div>
-                      <div>
-                        <p className="text-sm font-bold text-gray-900">{acc.maskedNumber}</p>
-                        <p className="text-xs text-gray-500 mt-0.5">{acc.subtitleProfile}</p>
-                      </div>
+                        {acc.statusLabel}
+                      </span>
                     </div>
-
-                    <span
-                      className={`inline-flex items-center gap-1 self-start sm:self-center px-2.5 py-1 rounded-full text-xs font-semibold shrink-0 ${
-                        isVerified
-                          ? 'bg-eco-soft text-eco-primary'
-                          : 'bg-amber-50 text-amber-800 border border-amber-200/80'
-                      }`}
-                    >
-                      {isVerified ? (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      ) : (
-                        <Clock className="w-3.5 h-3.5" />
-                      )}
-                      {acc.statusLabel}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
 
             <p className="mt-4 text-xs text-gray-500 flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-gray-400 shrink-0" />
@@ -301,15 +399,15 @@ export default function ProfilNasabah() {
           <div className="bg-white rounded-2xl border border-gray-200/80 p-6 shadow-sm">
             <h2 className="font-bold text-gray-900 text-base">PIN transaksi</h2>
             <p className="text-xs text-gray-500 mt-1.5 leading-relaxed">
-              6 angka untuk mengonfirmasi pencairan saldo. Jangan beri tahu siapa pun, termasuk pengurus.
+              6 angka untuk mengonfirmasi pencairan saldo. Buat PIN terlebih dahulu sebelum mengajukan pencairan.
             </p>
             <button
               type="button"
-              onClick={() => setShowPinModal(true)}
+              onClick={openPinModal}
               className="mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-semibold text-gray-800 transition"
             >
               <Lock className="w-4 h-4 text-gray-500" />
-              Ubah PIN
+              Atur / Ubah PIN
             </button>
           </div>
 
@@ -406,10 +504,11 @@ export default function ProfilNasabah() {
 
               <button
                 type="submit"
-                className="w-full inline-flex items-center justify-center gap-2 bg-eco-primary hover:bg-eco-hover text-white text-xs sm:text-sm font-semibold py-2.5 rounded-xl transition"
+                disabled={pwdLoading}
+                className="w-full inline-flex items-center justify-center gap-2 bg-eco-primary hover:bg-eco-hover disabled:opacity-60 text-white text-xs sm:text-sm font-semibold py-2.5 rounded-xl transition"
               >
                 <Check className="w-4 h-4" />
-                Simpan Password
+                {pwdLoading ? 'Menyimpan...' : 'Simpan Password'}
               </button>
             </form>
           </div>
@@ -434,7 +533,7 @@ export default function ProfilNasabah() {
         </div>
       </div>
 
-      {/* Modal N5: Tambah Rekening atau E-wallet */}
+      {/* Modal Tambah Rekening atau E-wallet */}
       {showAccountModal && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-6 relative">
@@ -455,7 +554,12 @@ export default function ProfilNasabah() {
               Pilih tujuan pencairan, lalu ajukan verifikasi ke pengurus cabang.
             </p>
 
-            {/* Toggle Rekening bank / E-wallet */}
+            {accError && (
+              <p className="mb-3 p-2.5 rounded-xl bg-red-50 text-red-700 text-xs font-medium">
+                {accError}
+              </p>
+            )}
+
             <div className="grid grid-cols-2 gap-1 p-1 rounded-xl border border-gray-200 bg-gray-50/70 mb-4 text-xs font-semibold">
               <button
                 type="button"
@@ -522,7 +626,7 @@ export default function ProfilNasabah() {
                   <input
                     type="text"
                     required
-                    value={ownerName}
+                    value={effectiveOwnerName}
                     onChange={(e) => setOwnerName(e.target.value)}
                     className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-eco-primary focus:outline-none focus:ring-2 focus:ring-eco-primary/20"
                   />
@@ -561,7 +665,7 @@ export default function ProfilNasabah() {
         </div>
       )}
 
-      {/* Modal Ubah PIN */}
+      {/* Modal Buat / Ubah PIN */}
       {showPinModal && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl p-6 relative">
@@ -572,10 +676,38 @@ export default function ProfilNasabah() {
             >
               <X className="w-4 h-4" />
             </button>
-            <h3 className="text-base font-bold text-gray-900">Ubah PIN transaksi</h3>
+
+            <h3 className="text-base font-bold text-gray-900">PIN transaksi</h3>
             <p className="text-xs text-gray-500 mt-1 mb-4">
-              PIN default mode demo adalah <strong>123456</strong>.
+              Pilih <strong>Buat PIN baru</strong> jika belum pernah membuat PIN, atau <strong>Ubah PIN</strong> jika sudah punya.
             </p>
+
+            {/* Switcher Buat PIN vs Ubah PIN */}
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl border border-gray-200 bg-gray-50/70 mb-4 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => handleSwitchPinMode('create')}
+                className={`py-2 rounded-lg transition ${
+                  pinMode === 'create'
+                    ? 'bg-eco-soft text-eco-primary'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                Buat PIN baru
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchPinMode('update')}
+                className={`py-2 rounded-lg transition ${
+                  pinMode === 'update'
+                    ? 'bg-eco-soft text-eco-primary'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                Ubah PIN
+              </button>
+            </div>
+
             {pinMsg.text && (
               <p
                 className={`mb-3 p-2.5 rounded-xl text-xs font-medium ${
@@ -587,31 +719,69 @@ export default function ProfilNasabah() {
                 {pinMsg.text}
               </p>
             )}
+
             <form onSubmit={handleSavePin} className="space-y-3">
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">
-                  PIN lama (6 angka)
-                </label>
-                <input
-                  type="password"
-                  maxLength={6}
-                  value={oldPin}
-                  onChange={(e) => setOldPin(e.target.value.replace(/\D/g, ''))}
-                  className="w-full px-3.5 py-2 text-sm rounded-xl border border-gray-200 focus:outline-none focus:border-eco-primary"
-                />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowPinText((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-500 hover:text-gray-800"
+                >
+                  {showPinText ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  {showPinText ? 'Sembunyikan angka' : 'Tampilkan angka'}
+                </button>
               </div>
+
+              {pinMode === 'update' && (
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">
+                    PIN lama (6 angka)
+                  </label>
+                  <input
+                    type={showPinText ? 'text' : 'password'}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    placeholder="••••••"
+                    maxLength={6}
+                    value={oldPin}
+                    onChange={(e) => setOldPin(e.target.value.replace(/\D/g, ''))}
+                    className="w-full px-3.5 py-2 text-sm font-mono tracking-[0.35em] text-center rounded-xl border border-gray-200 focus:outline-none focus:border-eco-primary"
+                  />
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-1">
-                  PIN baru (6 angka)
+                  {pinMode === 'create' ? 'PIN transaksi (6 angka)' : 'PIN baru (6 angka)'}
                 </label>
                 <input
-                  type="password"
+                  type={showPinText ? 'text' : 'password'}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="••••••"
                   maxLength={6}
                   value={newPin}
                   onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
-                  className="w-full px-3.5 py-2 text-sm rounded-xl border border-gray-200 focus:outline-none focus:border-eco-primary"
+                  className="w-full px-3.5 py-2 text-sm font-mono tracking-[0.35em] text-center rounded-xl border border-gray-200 focus:outline-none focus:border-eco-primary"
                 />
               </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Konfirmasi PIN (6 angka)
+                </label>
+                <input
+                  type={showPinText ? 'text' : 'password'}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="••••••"
+                  maxLength={6}
+                  value={confirmPin}
+                  onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))}
+                  className="w-full px-3.5 py-2 text-sm font-mono tracking-[0.35em] text-center rounded-xl border border-gray-200 focus:outline-none focus:border-eco-primary"
+                />
+              </div>
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -622,9 +792,10 @@ export default function ProfilNasabah() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-eco-primary hover:bg-eco-hover text-white text-xs font-semibold"
+                  disabled={pinLoading}
+                  className="px-4 py-2 rounded-xl bg-eco-primary hover:bg-eco-hover disabled:opacity-60 text-white text-xs font-semibold"
                 >
-                  Simpan PIN
+                  {pinLoading ? 'Menyimpan...' : 'Simpan PIN'}
                 </button>
               </div>
             </form>

@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
-  User,
+  AtSign,
   Lock,
   Eye,
   EyeOff,
@@ -9,44 +9,31 @@ import {
   KeyRound,
   UserPlus,
   AlertCircle,
+  CheckCircle2,
 } from 'lucide-react';
 import AuthLayout from '../../layouts/AuthLayout';
-import {
-  verifyActivationToken,
-  activateAccountRequest,
-} from '../../services/authService';
-import { useAuth } from '../../context/AuthContext';
+import { activateAccountRequest } from '../../services/authService';
 
 export default function ActivateAccount() {
-  const { token } = useParams();
-  const navigate = useNavigate();
-  const { setSession } = useAuth();
+  const { token: paramToken } = useParams();
+  const [searchParams] = useSearchParams();
+  const token = paramToken || searchParams.get('token') || '';
+  const username = searchParams.get('username') || '';
 
-  const [tokenState, setTokenState] = useState({ loading: true, data: null });
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    verifyActivationToken(token).then((res) => {
-      if (!active) return;
-      setTokenState({ loading: false, data: res });
-    });
-    return () => {
-      active = false;
-    };
-  }, [token]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
 
-    if (password.length < 6) {
-      setErrorMsg('Password minimal 6 karakter.');
+    if (password.length < 8) {
+      setErrorMsg('Password minimal 8 karakter.');
       return;
     }
     if (password !== confirmPassword) {
@@ -56,10 +43,12 @@ export default function ActivateAccount() {
 
     setIsSubmitting(true);
     try {
-      const result = await activateAccountRequest({ token, password });
-      // Auto-login langsung masuk ke halaman nasabah
-      setSession(result);
-      navigate('/nasabah', { replace: true });
+      const res = await activateAccountRequest({
+        token,
+        password,
+        confirmPassword,
+      });
+      setSuccessMsg(res?.message || 'Akun berhasil diaktivasi. Silakan login.');
     } catch (err) {
       setErrorMsg(err.message);
     } finally {
@@ -67,16 +56,7 @@ export default function ActivateAccount() {
     }
   };
 
-  if (tokenState.loading) {
-    return (
-      <AuthLayout>
-        <p className="text-sm text-gray-500">Memeriksa tautan aktivasi...</p>
-      </AuthLayout>
-    );
-  }
-
-  // Jika link aktivasi tidak valid / sudah kedaluwarsa (> 3 hari)
-  if (!tokenState.data?.valid) {
+  if (!token) {
     return (
       <AuthLayout>
         <div className="p-5 rounded-2xl bg-red-50 border border-red-200 mb-6">
@@ -84,12 +64,10 @@ export default function ActivateAccount() {
             <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
             <div>
               <h2 className="text-base font-bold text-red-800">
-                {tokenState.data?.expired
-                  ? 'Link aktivasi kedaluwarsa'
-                  : 'Link aktivasi tidak valid'}
+                Link aktivasi tidak valid
               </h2>
               <p className="text-sm text-red-700 mt-1 leading-relaxed">
-                Tautan dari WhatsApp hanya berlaku 3 hari. Minta pengurus mengirim ulang link aktivasi saat kamu datang ke cabang.
+                Link aktivasi tidak lengkap atau sudah tidak berlaku. Minta pengurus mengirim ulang link aktivasi saat kamu datang ke cabang.
               </p>
             </div>
           </div>
@@ -112,14 +90,39 @@ export default function ActivateAccount() {
     );
   }
 
-  const { shortName, fullName, nomorNasabah, branchName } = tokenState.data;
+  if (successMsg) {
+    return (
+      <AuthLayout>
+        <div className="p-5 rounded-2xl bg-emerald-50 border border-emerald-200 mb-6">
+          <div className="flex items-start gap-3">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+            <div>
+              <h2 className="text-base font-bold text-emerald-800">
+                Aktivasi berhasil
+              </h2>
+              <p className="text-sm text-emerald-700 mt-1 leading-relaxed">
+                {successMsg}
+              </p>
+            </div>
+          </div>
+        </div>
+        <Link
+          to="/login"
+          className="w-full inline-flex items-center justify-center gap-2 bg-eco-primary hover:bg-eco-hover text-white font-semibold text-sm py-3 rounded-xl transition shadow-sm"
+        >
+          <LogIn className="w-4 h-4" />
+          Masuk ke Akun
+        </Link>
+      </AuthLayout>
+    );
+  }
 
   return (
     <AuthLayout>
       <div className="mb-7">
         <h2 className="text-2xl sm:text-3xl font-bold text-gray-900">Aktifkan akunmu</h2>
         <p className="text-sm text-gray-500 mt-1.5 leading-relaxed">
-          Halo {shortName}, akunmu sudah didaftarkan pengurus {branchName}. Buat password untuk masuk ke EcoSetor.
+          Buat password baru untuk mengaktifkan akun EcoSetor milikmu.
         </p>
       </div>
 
@@ -134,21 +137,31 @@ export default function ActivateAccount() {
       )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Nomor Nasabah (Read-only) */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">
-            Nomor nasabah
-          </label>
-          <div className="relative">
-            <User className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              readOnly
-              value={`${nomorNasabah} (${fullName})`}
-              className="w-full pl-10 pr-4 py-2.5 text-sm rounded-xl border border-gray-200 bg-gray-50 text-gray-700 cursor-not-allowed focus:outline-none"
-            />
+        {/* Username (terkunci dari link pendaftaran) */}
+        {username && (
+          <div>
+            <label
+              htmlFor="activation-username"
+              className="block text-sm font-medium text-gray-700 mb-1.5"
+            >
+              Username
+            </label>
+            <div className="relative">
+              <AtSign className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                id="activation-username"
+                type="text"
+                value={username}
+                readOnly
+                disabled
+                className="w-full pl-10 pr-4 py-2.5 text-sm font-medium rounded-xl border border-gray-200 bg-gray-100 text-gray-600 cursor-not-allowed"
+              />
+            </div>
+            <p className="text-xs text-gray-400 mt-1">
+              Username didaftarkan oleh pengurus dan dipakai untuk masuk.
+            </p>
           </div>
-        </div>
+        )}
 
         {/* Buat Password */}
         <div>
@@ -160,9 +173,10 @@ export default function ActivateAccount() {
             <input
               id="new-password"
               type={showPassword ? 'text' : 'password'}
+              autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Minimal 6 karakter"
+              placeholder="Minimal 8 karakter"
               className="w-full pl-10 pr-11 py-2.5 text-sm rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-eco-primary/20 focus:border-eco-primary transition"
             />
             <button
@@ -189,6 +203,7 @@ export default function ActivateAccount() {
             <input
               id="confirm-password"
               type={showConfirm ? 'text' : 'password'}
+              autoComplete="new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="Ketik ulang password"
@@ -212,7 +227,7 @@ export default function ActivateAccount() {
           className="w-full mt-2 inline-flex items-center justify-center gap-2 bg-eco-primary hover:bg-eco-hover disabled:opacity-60 text-white font-semibold text-sm py-3 rounded-xl transition shadow-sm"
         >
           <LogIn className="w-4 h-4" />
-          {isSubmitting ? 'Mengaktifkan...' : 'Aktifkan dan Masuk'}
+          {isSubmitting ? 'Mengaktifkan...' : 'Aktifkan Akun'}
         </button>
       </form>
 
@@ -220,7 +235,7 @@ export default function ActivateAccount() {
       <div className="mt-6 p-4 rounded-xl bg-gray-50 border border-gray-100 space-y-2.5 text-xs text-gray-600">
         <p className="flex items-start gap-2.5">
           <KeyRound className="w-4 h-4 text-gray-400 shrink-0 mt-0.5" />
-          <span>Link ini dikirim lewat WhatsApp dan berlaku 3 hari.</span>
+          <span>Link ini dikirim lewat WhatsApp dan memiliki batas waktu berlaku.</span>
         </p>
         <p className="flex items-start gap-2.5">
           <UserPlus className="w-4 h-4 text-gray-400 shrink-0 mt-0.5" />

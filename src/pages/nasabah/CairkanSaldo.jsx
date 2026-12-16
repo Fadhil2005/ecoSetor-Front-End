@@ -19,21 +19,11 @@ import NasabahLayout, { NasabahPageBanner } from '../../layouts/NasabahLayout';
 import { useNasabahData } from '../../context/NasabahDataContext';
 import { formatRupiah } from '../../utils/formatters';
 
-const CASH_OPTION = {
-  id: 'cash',
-  type: 'cash',
-  maskedNumber: 'Tunai di cabang',
-  ownerName: '',
-  status: 'verified',
-  fee: 0,
-  subtitleWithdraw: 'Datang ke Cabang Krajan saat jadwal buka, dilayani pengurus. Tanpa biaya.',
-};
-
 export default function CairkanSaldo() {
   const { data, loading, createWithdrawal } = useNasabahData();
   const navigate = useNavigate();
 
-  const [selectedId, setSelectedId] = useState('acc-1');
+  const [selectedId, setSelectedId] = useState('');
   const [amountInput, setAmountInput] = useState('100000');
   const [formError, setFormError] = useState('');
 
@@ -55,7 +45,18 @@ export default function CairkanSaldo() {
   }
 
   const { profile, accounts } = data;
-  const allMethods = [...accounts, CASH_OPTION];
+
+  const cashOption = {
+    id: 'cash',
+    type: 'cash',
+    maskedNumber: 'Tunai di cabang',
+    ownerName: '',
+    status: 'verified',
+    fee: 0,
+    subtitleWithdraw: `Datang ke ${profile.branchName} saat jadwal buka, dilayani pengurus. Tanpa biaya.`,
+  };
+
+  const allMethods = [...accounts, cashOption];
   const selectedMethod =
     allMethods.find((m) => m.id === selectedId && m.status === 'verified') ||
     allMethods.find((m) => m.status === 'verified');
@@ -121,7 +122,7 @@ export default function CairkanSaldo() {
       setShowPinModal(false);
       navigate(`/nasabah/pencairan/${receipt.id}`, { state: { receipt } });
     } catch (err) {
-      setPinError(err.message);
+      setPinError(err.message || 'Gagal mengajukan pencairan.');
     } finally {
       setSubmitting(false);
     }
@@ -188,8 +189,8 @@ export default function CairkanSaldo() {
                       isDisabled
                         ? 'bg-gray-50 border-gray-200 opacity-75 cursor-not-allowed'
                         : isSelected
-                        ? 'border-eco-primary bg-eco-soft/30 ring-1 ring-eco-primary cursor-pointer'
-                        : 'border-gray-200 hover:border-gray-300 cursor-pointer'
+                          ? 'border-eco-primary bg-eco-soft/30 ring-1 ring-eco-primary cursor-pointer'
+                          : 'border-gray-200 hover:border-gray-300 cursor-pointer'
                     }`}
                   >
                     <div className="flex items-center gap-3">
@@ -206,8 +207,8 @@ export default function CairkanSaldo() {
                           method.type === 'cash'
                             ? 'bg-amber-50 text-amber-700'
                             : isSelected
-                            ? 'bg-white text-eco-primary border border-emerald-200'
-                            : 'bg-gray-100 text-gray-600'
+                              ? 'bg-white text-eco-primary border border-emerald-200'
+                              : 'bg-gray-100 text-gray-600'
                         }`}
                       >
                         {method.type === 'bank' ? (
@@ -229,7 +230,9 @@ export default function CairkanSaldo() {
                         className={`inline-flex items-center gap-1 self-start sm:self-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
                           method.status === 'verified'
                             ? 'text-eco-primary'
-                            : 'bg-amber-50 text-amber-800 border border-amber-200/80'
+                            : method.status === 'rejected'
+                              ? 'bg-red-50 text-red-700 border border-red-200'
+                              : 'bg-amber-50 text-amber-800 border border-amber-200/80'
                         }`}
                       >
                         {method.status === 'verified' ? (
@@ -361,7 +364,7 @@ export default function CairkanSaldo() {
         </aside>
       </div>
 
-      {/* Modal N8: Konfirmasi PIN Transaksi */}
+      {/* Modal Konfirmasi PIN Transaksi */}
       {showPinModal && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-6">
@@ -374,7 +377,7 @@ export default function CairkanSaldo() {
               Cairkan <strong>{formatRupiah(numericAmount)}</strong> ke{' '}
               <strong>
                 {selectedMethod?.type === 'cash'
-                  ? 'Tunai di Cabang Krajan'
+                  ? `Tunai di ${profile.branchName}`
                   : `${selectedMethod?.maskedNumber} atas nama ${selectedMethod?.ownerName}`}
               </strong>
               . Diterima <strong>{formatRupiah(receivedAmount)}</strong>{' '}
@@ -402,11 +405,10 @@ export default function CairkanSaldo() {
                 <p className="mt-3 text-center text-xs text-red-600 font-medium">{pinError}</p>
               ) : (
                 <p className="mt-3 text-center text-[11px] text-gray-400">
-                  Lupa PIN?{' '}
+                  Belum punya atau lupa PIN?{' '}
                   <Link to="/nasabah/profil" className="underline hover:text-gray-600">
-                    Ubah di halaman Profil.
-                  </Link>{' '}
-                  (Demo PIN: 123456)
+                    Atur di halaman Profil.
+                  </Link>
                 </p>
               )}
 
