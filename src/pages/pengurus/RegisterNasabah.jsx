@@ -36,7 +36,38 @@ function formatWhatsAppNumber(phone) {
   if (!digits) return '';
   if (digits.startsWith('0')) return `62${digits.slice(1)}`;
   if (digits.startsWith('62')) return digits;
-  return `62${digits}`;
+  if (digits.startsWith('8')) return `62${digits}`;
+  return digits;
+}
+
+function isValidWhatsAppNumber(phone) {
+  const waNumber = formatWhatsAppNumber(phone);
+  return /^628\d{7,12}$/.test(waNumber);
+}
+
+function buildWhatsAppActivationUrl({
+  phone,
+  namaLengkap,
+  branchName,
+  username,
+  expiresIn,
+  activationLink,
+}) {
+  const waPhone = formatWhatsAppNumber(phone);
+  if (!waPhone || !activationLink) return '';
+
+  const message = [
+    `Halo *${namaLengkap}*,`,
+    ``,
+    `Akun nasabah *EcoSetor (${branchName})* milikmu sudah terdaftar dengan username *${username}*.`,
+    ``,
+    `Silakan buka link berikut untuk membuat password dan mengaktifkan akun (berlaku ${expiresIn}):`,
+    activationLink,
+    ``,
+    `Terima kasih.`,
+  ].join('\n');
+
+  return `https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`;
 }
 
 export default function RegisterNasabah() {
@@ -88,25 +119,94 @@ export default function RegisterNasabah() {
       return;
     }
 
+    if (!noHp.trim()) {
+      setErrorMsg('Nomor WhatsApp nasabah wajib diisi untuk pengiriman link aktivasi.');
+      return;
+    }
+
+    if (!isValidWhatsAppNumber(noHp)) {
+      setErrorMsg('Format nomor WhatsApp tidak valid. Gunakan awalan 08 atau 628.');
+      return;
+    }
+
+    // Buka tab kosong tepat saat klik tombol agar tidak diblokir popup blocker browser
+    const waWindow = window.open('', '_blank');
+    if (waWindow) {
+      try {
+        waWindow.document.title = 'Membuka WhatsApp...';
+      } catch {
+        // Abaikan jika browser membatasi akses dokumen tab baru
+      }
+    }
+
     setSubmitting(true);
     try {
+      const cleanedPhone = noHp.replace(/[^\d+]/g, '');
       const res = await registerNasabah({
         namaLengkap: nama.trim(),
         username: username.trim(),
         nik,
         tanggalLahir: tglLahir || null,
         alamat: alamat.trim(),
-        nomorHp: noHp.replace(/[^\d+]/g, ''),
+        nomorHp: cleanedPhone,
       });
 
+      const created = res?.data || {};
+      const activation = res?.activation || null;
+      const activationToken =
+        activation?.token ||
+        created?.activation_token ||
+        created?.token_aktivasi ||
+        '';
+      const expiresIn = activation?.expires_in || '3 hari';
+      const namaLengkap = created.nama_lengkap || nama.trim();
+      const registeredUsername = created.username || username.trim();
+
+      const activationLink = activationToken
+        ? `${window.location.origin}/aktivasi/${encodeURIComponent(activationToken)}${
+            registeredUsername
+              ? `?username=${encodeURIComponent(registeredUsername)}`
+              : ''
+          }`
+        : '';
+
+      const waHref = buildWhatsAppActivationUrl({
+        phone: cleanedPhone,
+        namaLengkap,
+        branchName,
+        username: registeredUsername,
+        expiresIn,
+        activationLink,
+      });
+
+      let waAutoOpened = false;
+      if (waHref) {
+        if (waWindow && !waWindow.closed) {
+          waWindow.opener = null;
+          waWindow.location.href = waHref;
+          waAutoOpened = true;
+        } else {
+          const fallbackWin = window.open(waHref, '_blank', 'noopener,noreferrer');
+          waAutoOpened = Boolean(fallbackWin);
+        }
+      } else if (waWindow && !waWindow.closed) {
+        waWindow.close();
+      }
+
       setCreatedResult({
-        nasabah: res?.data || {},
-        activation: res?.activation || null,
+        nasabah: created,
+        activation,
+        activationLink,
+        waHref,
+        waAutoOpened,
         alamat: alamat.trim(),
         noHp: noHp.trim(),
         createdAt: formatIndoDateTime(new Date()),
       });
     } catch (err) {
+      if (waWindow && !waWindow.closed) {
+        waWindow.close();
+      }
       setErrorMsg(err.message || 'Gagal mendaftarkan nasabah baru.');
     } finally {
       setSubmitting(false);
@@ -138,25 +238,12 @@ export default function RegisterNasabah() {
   // LAYAR BERHASIL DIDAFTARKAN
   if (createdResult) {
     const created = createdResult.nasabah;
-    const activationToken = createdResult.activation?.token || '';
     const expiresIn = createdResult.activation?.expires_in || '3 hari';
     const nomorNasabah = created.nomor_nasabah || `ECS-${created.id_nasabah || ''}`;
     const namaLengkap = created.nama_lengkap || nama;
     const registeredUsername = created.username || username;
-
-    const activationLink = activationToken
-      ? `${window.location.origin}/aktivasi/${encodeURIComponent(activationToken)}${
-          registeredUsername
-            ? `?username=${encodeURIComponent(registeredUsername)}`
-            : ''
-        }`
-      : '';
-
-    const waPhone = formatWhatsAppNumber(createdResult.noHp);
-    const waMessage = `Halo ${namaLengkap}, akun EcoSetor (${branchName}) milikmu sudah terdaftar dengan username "${registeredUsername}".\n\nSilakan buka link berikut untuk membuat password dan mengaktifkan akun (berlaku ${expiresIn}):\n${activationLink}`;
-    const waHref = activationLink
-      ? `https://wa.me/${waPhone}?text=${encodeURIComponent(waMessage)}`
-      : '';
+    const activationLink = createdResult.activationLink || '';
+    const waHref = createdResult.waHref || '';
 
     const newNasabahObj = {
       id: nomorNasabah,
@@ -186,8 +273,10 @@ export default function RegisterNasabah() {
           <h1 className="text-2xl font-bold text-slate-900">Nasabah berhasil didaftarkan</h1>
           <p className="text-xs text-slate-500">
             {namaLengkap} terdaftar dengan nomor{' '}
-            <span className="font-semibold text-slate-700">{nomorNasabah}</span>.
-            Kirimkan link aktivasi di bawah agar nasabah dapat membuat password dan mengaktifkan akunnya.
+            <span className="font-semibold text-slate-700">{nomorNasabah}</span>.{' '}
+            {createdResult.waAutoOpened
+              ? `WhatsApp ke nomor ${createdResult.noHp} sudah dibuka otomatis—silakan tekan Kirim untuk meneruskan link aktivasi.`
+              : `Klik tombol Kirim via WhatsApp di bawah untuk mengirim link aktivasi ke ${createdResult.noHp}.`}
           </p>
         </div>
 
@@ -209,24 +298,28 @@ export default function RegisterNasabah() {
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2">
+              {waHref && (
+                <a
+                  href={waHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-[#25D366] hover:bg-[#1EBE5D] text-white rounded-xl text-xs font-semibold transition-colors"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  {createdResult.waAutoOpened
+                    ? 'Buka Ulang WhatsApp'
+                    : 'Kirim via WhatsApp'}
+                </a>
+              )}
+
               <button
                 type="button"
                 onClick={() => handleCopyLink(activationLink)}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-[#237A46] hover:bg-[#1B6137] text-white rounded-xl text-xs font-semibold transition-colors"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-white hover:bg-emerald-100/60 border border-emerald-300 text-emerald-800 rounded-xl text-xs font-semibold transition-colors"
               >
                 {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedLink ? 'Link Tersalin' : 'Salin Link'}
               </button>
-
-              <a
-                href={waHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-white hover:bg-emerald-100/60 border border-emerald-300 text-emerald-800 rounded-xl text-xs font-semibold transition-colors"
-              >
-                <MessageCircle className="w-3.5 h-3.5" />
-                Kirim WhatsApp
-              </a>
             </div>
           </div>
         )}
@@ -260,7 +353,7 @@ export default function RegisterNasabah() {
                 <span className="font-bold text-slate-900">{branchName}</span>
               </div>
               <div className="py-2.5 flex justify-between">
-                <span className="text-slate-500">No. HP</span>
+                <span className="text-slate-500">No. WhatsApp</span>
                 <span className="font-bold text-slate-900">{createdResult.noHp || '-'}</span>
               </div>
             </div>
@@ -290,7 +383,7 @@ export default function RegisterNasabah() {
                 <div>
                   <div className="font-bold text-slate-900">Aktivasi akun oleh nasabah</div>
                   <div className="text-[11px] text-slate-400">
-                    Nasabah membuka link aktivasi dan membuat password baru
+                    Nasabah membuka link aktivasi dari WhatsApp dan membuat password baru
                   </div>
                 </div>
               </div>
@@ -384,7 +477,9 @@ export default function RegisterNasabah() {
         <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-4">
           <div>
             <h2 className="font-bold text-base text-slate-900">Data diri sesuai KTP</h2>
-            <p className="text-xs text-slate-400">Nama lengkap, NIK, dan username wajib diisi.</p>
+            <p className="text-xs text-slate-400">
+              Nama lengkap, NIK, nomor WhatsApp, dan username wajib diisi.
+            </p>
           </div>
 
           <div className="max-w-md space-y-4">
@@ -441,17 +536,23 @@ export default function RegisterNasabah() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Nomor HP</label>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Nomor WhatsApp <span className="text-red-500">*</span>
+              </label>
               <div className="relative">
                 <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="tel"
+                  required
                   placeholder="Contoh: 085722106634"
                   value={noHp}
                   onChange={(e) => setNoHp(e.target.value)}
                   className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900"
                 />
               </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                Otomatis dibuka di WhatsApp dengan pesan berisi link aktivasi setelah pendaftaran berhasil.
+              </p>
             </div>
           </div>
 
@@ -527,7 +628,7 @@ export default function RegisterNasabah() {
           <ol className="space-y-3.5 text-xs text-slate-600">
             {[
               'Sistem membuatkan nomor nasabah unik secara otomatis.',
-              'Link aktivasi akun berlaku selama 3 hari agar nasabah dapat mengatur password pribadi.',
+              'WhatsApp otomatis terbuka ke nomor nasabah dengan pesan berisi link aktivasi (berlaku 3 hari)—pengurus tinggal tekan Kirim.',
               'Pengurus sudah bisa langsung mencatat setoran sampah pertama nasabah.',
               'Pencairan saldo terbuka setelah akun nasabah diaktivasi.',
             ].map((teks, idx) => (
@@ -546,12 +647,12 @@ export default function RegisterNasabah() {
             className="w-full inline-flex items-center justify-center gap-2 py-2.5 bg-[#237A46] hover:bg-[#1B6137] disabled:bg-slate-300 text-white rounded-xl text-xs font-semibold transition-colors"
           >
             <UserPlus className="w-4 h-4" />
-            {submitting ? 'Menyimpan...' : 'Daftarkan Nasabah'}
+            {submitting ? 'Menyimpan...' : 'Daftarkan & Buka WhatsApp'}
           </button>
 
           <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
             <Info className="w-3.5 h-3.5 shrink-0" />
-            <span>Pastikan nomor HP aktif dan dipegang nasabah sendiri.</span>
+            <span>Pastikan nomor WhatsApp aktif dan dipegang nasabah sendiri.</span>
           </div>
         </div>
       </form>
